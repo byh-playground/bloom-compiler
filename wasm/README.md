@@ -60,7 +60,23 @@ const result = build(source, 'dist/batch', { className: 'Physics', kernels: ['he
 - 독립적인 순수 수치 메서드는 생성된 어댑터의 `createJS(Owner)`와 WASM 배치 API를 `selectBatches(js, wasm, fixtures)`에 전달합니다. 각 메서드의 `{ length, inputs }`로 측정합니다. 반환한 `api`에 엔진을 메서드별로 고정합니다. [실제 사용 예](../lab/pinmori.cjs)
 - 상태를 공유하는 메서드는 `selectWorld({ js, wasm }, replay)`에서 두 팩터리로 별도의 테스트 월드를 생성합니다. `replay(world, tick, measure)`에서 `measure(name, fn)`으로 시간을 잴 메서드를 감싸고 해당 틱의 출력과 카운터를 반환합니다. 숫자, 배열, TypedArray로 비교하세요. 반환한 `report.methods`는 개별 측정 결과이며 `create()`는 전체 틱 시간이 유리한 엔진으로 새 월드를 생성합니다. [실제 사용 예](../lab/passes.cjs)
 
-입력 크기와 메모리 위치, 장치가 달라지면 다시 측정하세요. 자동 선택은 명시적으로 호출하는 초기화 단계입니다. 사용자 조작이나 외부 효과가 없는 별도 리플레이를 사용합니다.
+생성된 모듈에서 `executionPlan`을 가져와 선택기의 마지막 인수에 전달하면 기기별 측정 결과를 재사용합니다. 생략하면 기존처럼 매번 전체 측정을 수행합니다.
+
+```js
+const config = { plan: executionPlan, size: unitCount, variant: mode };
+const { create, report } = selectWorld(factories, replay, config);
+const world = create();
+```
+
+배치는 `selectBatches(js, wasm, fixtures, { plan: executionPlan, variant: mode })`로 호출하며 길이는 각 fixture에서 읽습니다. `report.source` 또는 배치별 `report[name].source`는 `measurement`나 `cache`입니다. `prediction`은 상대 비용 추정치이며 `js`와 `wasm`이 실측 중앙값(ms)입니다.
+
+- 브라우저는 같은 출처의 localStorage, 미지원 환경은 프로세스 메모리를 사용합니다. Node 재시작 후에도 쓰려면 `storage: require('./wasm/file-cache.cjs').fileCache(localDir)`로 기기별 로컬 폴더를 지정합니다. 기기 간에 디렉터리를 공유하지 마세요.
+- 같은 규모라도 리플레이나 입력 분포, 호스트 JS 구현이 다르면 `variant`를 구분하세요. `device`로 실행 환경을 추가 구분할 수 있습니다. `refresh: true`는 다시 측정하고 `ttl`은 유효 기간(ms, 기본 14일)입니다. 0은 읽기와 저장을 끕니다.
+- `windows: false`와 `indexFlow: false` 빌드 옵션으로 각각 3×3 탐색과 정수 전파를 끌 수 있습니다. 정수 배열을 선언한 경우에만 적용합니다. 주소식은 저장과 인덱싱에만 쓰이고 중간값까지 i32 계약을 지키는 경우를 대상으로 합니다.
+
+[예측식, 벤치마크와 한계](../docs/startup.md)
+
+자동 선택은 명시적으로 호출하는 초기화 단계입니다. 사용자 조작이나 외부 효과가 없는 별도 리플레이를 사용합니다.
 
 ## 적용 범위
 

@@ -1,5 +1,5 @@
 // Serialized into the generated ES module. Allocate everything before taking views.
-function factory(Owner, manifest) {
+function factory(Owner, manifest, copyRows) {
     const types = { f32: Float32Array, f64: Float64Array, u8: Uint8Array, i32: Int32Array };
     const { schema, abi } = manifest;
     return function create(module, ...args) {
@@ -42,15 +42,9 @@ function factory(Owner, manifest) {
         for (const [k, t] of Object.entries(schema)) {
             const col = (world.columns[k] = new types[t](memory, m.ptr(w, index++), cap));
             if (t === 'f64' && manifest.passes.tombstones.includes(k)) col.fill(NaN);
-            for (let i = 0; i < cap; i++)
-                if (slots[i]) {
-                    const value = slots[i][k];
-                    col[i] = value;
-                    if (!Object.is(col[i], value)) return initial;
-                }
         }
         world.live = new Uint8Array(memory, m.ptr(w, index++), cap);
-        for (let i = 0; i < cap; i++) world.live[i] = Number(Boolean(slots[i]));
+        if (!copyRows(slots, world.columns, world.live)) return initial;
         world.out = new Float32Array(memory, m.ptr(w, index), cap * width);
         abi.arrays.forEach((k, i) => {
             world[k] = new types[manifest.passes.gridType](memory, ptrs[i], initial[k].length);
@@ -94,4 +88,13 @@ function factory(Owner, manifest) {
         return world;
     };
 }
-module.exports = { factory };
+// Emit monomorphic loads and traverse sparse slots once, retaining lossless conversion checks.
+function rowCopier(schema) {
+    const keys = Object.keys(schema).map((k) => JSON.stringify(k));
+    const views = keys.map((k, i) => `const c${i}=columns[${k}];`).join('');
+    const copy = keys
+        .map((k, i) => `const v${i}=u[${k}];c${i}[i]=v${i};if(!Object.is(c${i}[i],v${i}))return false;`)
+        .join('');
+    return `function(slots,columns,live){${views}for(let i=0;i<slots.length;i++){const u=slots[i];if(!u)continue;live[i]=1;${copy}}return true;}`;
+}
+module.exports = { factory, rowCopier };
