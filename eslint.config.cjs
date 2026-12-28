@@ -4,8 +4,8 @@ module.exports = [
     { ignores: ['dist/**'] },
     js.configs.recommended,
     {
-        files: ['examples/slime.js', 'lab/plain.js'],
-        rules: { 'no-unused-vars': ['error', { varsIgnorePattern: '^(Battle|simulate)$' }] },
+        files: ['examples/slime.js', 'examples/orbit.js', 'lab/plain.js'],
+        rules: { 'no-unused-vars': ['error', { varsIgnorePattern: '^(Battle|Orbit|simulate)$' }] },
     },
     { languageOptions: { globals: globals.node } },
 ];

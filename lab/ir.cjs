@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const { ProgramIR, compile } = require('../compiler.cjs');
-const { example } = require('../wasm/build.cjs');
-const { SlimeBackend } = require('../wasm/emit.cjs');
+const { example } = require('./slime.cjs');
+const { backend } = require('./slime.cjs');
 const { variants } = require('./backends.cjs');
 const { parseJS, walk } = require('../ast.cjs');
 const { bounds, fits, intervals } = require('../ranges.cjs');
@@ -13,13 +13,13 @@ assert(range.report.stats.range > 0 && range.report.stats.direct > 0 && !range.r
 assert(life.report.stats.nonnull > 0 && life.report.stats.leaf > 0 && !life.report.stats.direct);
 assert.equal(both.code, compile(example).code);
 assert.equal(compile(ir, { enabled: false }).code, example);
-const wasm = new SlimeBackend().generate(ir);
+const wasm = backend.generate(ir);
 assert.deepEqual(wasm.ir, both.report.ir);
-assert.equal(wasm.rust, new SlimeBackend().generate(example).rust);
+assert.equal(wasm.rust, backend.generate(example).rust);
 assert.deepEqual(ir.describe(), before);
 const wide = new ProgramIR(example.replace('class Unit {', 'class Unit { extra=0.1;'));
 assert.equal(compile(wide).report.ir.fields.extra, 'Float64Array');
-assert.equal(new SlimeBackend().generate(wide).schema.extra, 'f64');
+assert.equal(backend.generate(wide).schema.extra, 'f64');
 
 const byte = (s) => fits(bounds(parseJS(s).body[0].expression), 'Uint8Array');
 for (const s of ['255', 'v & 255', 'v?0:255', '250+5']) assert(byte(s));

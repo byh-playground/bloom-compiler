@@ -1,47 +1,51 @@
-# 슬라임 WASM 백엔드
+# WASM 백엔드
 
-[일반 클래스 예제](../examples/slime.js)의 Unit 메서드 4개와 Battle 메서드 12개를 Rust로 생성해 WebAssembly로 빌드합니다. `npm run build:both`로 JS와 같은 ProgramIR 인스턴스를 사용하거나 단독으로 빌드합니다. 기본 JS 빌드에는 Rust가 필요 없습니다.
-
-## 빌드 및 검증
-
-저장소 루트에서 Node.js 24, rustup과 stable Rust를 사용합니다.
+[빌드 API](build.cjs)는 JS 소스 또는 IR을 받아 Rust 소스, WASM, ES 모듈 어댑터와 manifest를 별도 출력 디렉터리에 생성합니다. Node.js 24, stable Rust, rustfmt, wasm32-unknown-unknown 타깃을 사용합니다.
 
 ```sh
-npm ci
+npm ci --ignore-scripts
 rustup target add wasm32-unknown-unknown
 rustup component add rustfmt
-node wasm/build.cjs
-node wasm/test.cjs --large
-node --expose-gc wasm/bench.cjs
+npm run verify:portable
 ```
 
-- 빌드는 `dist/wasm/`에 `slime.rs`, `slime.wasm`, `slime.mjs`, `manifest.json`을 생성합니다. 지원하지 않는 구문을 발견하면 이전 빌드의 실행 파일을 제거한 상태로 실패합니다.
-- 검증은 1천 개체의 원본과 속도·분열 조건을 바꾼 예제를 각각 320틱 실행합니다. `--large`는 양 진영 합계 10만 개체를 추가합니다. 매 틱 스냅샷 바이트, 집계, 빈 슬롯 순서를 비교합니다. 유닛 필드와 격자는 소규모에서 매 틱, 대규모에서 40틱 간격과 마지막 틱에 확인합니다.
-- 벤치마크는 1만 개체로 200틱 예열 후 10만 개체로 320틱씩 JS 원본과 WASM을 각각 3회 실행합니다. 시간은 입력부터 스냅샷 작성까지의 ms입니다. 모듈 컴파일, 초기화, 렌더링과 Worker 전송 비용은 제외합니다.
-
-## 브라우저 또는 모듈 워커에서 실행
-
-같은 빌드에서 생성한 두 파일을 함께 배포합니다. 다음 코드는 해당 폴더에 놓은 모듈 기준입니다.
+## 고정 크기 객체 풀
 
 ```js
-import { createBattle } from './slime.mjs';
-
-const response = await fetch(new URL('./slime.wasm', import.meta.url));
-if (!response.ok) throw new Error('슬라임 WASM 로드 실패');
-const module = await WebAssembly.compile(await response.arrayBuffer());
-const battle = createBattle(module, 50000);
-const frame = battle.out ?? new Float32Array(battle.cap * 6);
-battle.input('move', [0, 1]);
-battle.step();
-const size = battle.pack(frame);
-const visible = frame.subarray(0, size * 6);
+const { build } = require('./wasm/build.cjs');
+const { compile, ProgramIR } = require('./compiler.cjs');
+const source = require('node:fs').readFileSync('examples/orbit.js', 'utf8');
+const ir = new ProgramIR(source);
+const js = compile(ir);
+const wasm = build(ir, 'dist/orbit', { outputs: { draw: 3 } });
 ```
 
-`battle.out`은 WASM 메모리를 보는 뷰이며 다음 pack에서 덮어씁니다. 외부 버퍼에 기록할 때는 `pack(frame)`에 별도 Float32Array를 넘깁니다. 한 인스턴스는 한 전투만 소유합니다.
+`dist/orbit/game.mjs`가 내보내는 `createOrbit(module, size)`에 WebAssembly.Module과 생성자 인수를 전달합니다. `null` 모듈이면 원본 JS로 실행합니다. 옵션은 게임의 입출력과 데이터 경계를 기술합니다.
 
-## 적용 경계
+| 옵션                | 의미                                                                 |
+| ------------------- | -------------------------------------------------------------------- |
+| outputs             | Float32Array에 연속 기록하고 개수를 반환하는 메서드별 개체당 원소 수 |
+| arrays              | 독립적인 고정 길이 수치 배열 이름. WASM에서 Float64로 보관           |
+| stacks              | 풀 용량 이하의 i32 인덱스 스택 이름                                  |
+| host                | JS에서 실행할 입력 메서드. 공유 스칼라와 내보낸 메서드만 접근        |
+| constructorDefaults | 어댑터에서 생략된 생성자 인수에 적용할 기본값. null은 그대로 생략    |
+| integers            | 사용자가 i32 범위를 보증하는 소유자 필드                             |
 
-- 이 백엔드는 저장소의 신뢰된 슬라임 예제 전용입니다. 임의의 클래스에 대한 안전한 변환 판정은 제공하지 않습니다. 생성자는 JS에서 실행하며 생성된 어댑터에만 슬롯 접근자를 추가합니다. 초기 상태를 한 번 복사한 뒤 입력, 탐색, 전투, 스냅샷 작성을 WASM에서 실행합니다. 분열 시 sin과 cos는 JS Math를 호출합니다.
-- 두 진영이 있는 양의 정수 n, stage 0, 연구 [0, 0, 0], kind 0에 특수화했습니다. 모듈 자리에 null을 전달하거나 다른 모드를 선택하면 원본 JS로 시작합니다. 실행 중인 전투를 다른 엔진으로 이관하지 않습니다.
-- [생성기](emit.cjs)는 공통 IR에서 필드 저장 타입과 초기값, 메서드 연산과 원본 AST를 읽습니다. 호출 규약과 일부 지역 변수 타입은 명시적으로 지정합니다. JS의 동적 열 확장은 지원하지 않습니다. 삭제한 슬롯은 kind 0으로 식별하고 재사용 시 모든 필드를 초기화합니다. 개체 참조가 외부로 유출되지 않으며 정수 연산이 i32 범위에 머무는 예제를 전제합니다. JS 변환 결과나 전체 소스 해시에 의존하지 않습니다.
-- [런타임](runtime.rs.in)은 열별 배열 할당과 메모리 접근을 담당합니다. [호스트](host.cjs)는 생성자와 입출력을 연결합니다. 게임 규칙을 변경할 때는 원본과의 동등성 검증을 다시 실행합니다.
+[분석기](abi.cjs)가 소유자 상태, 메서드 호출 규약과 반환형을 구합니다. [생성기](emit.cjs)는 공통 IR의 슬롯 생성·삭제, 필드 및 참조를 사용합니다. 정밀도가 불명확한 숫자 쓰기와 증감이 있으면 해당 열에 f64를 사용합니다. [런타임](runtime.rs.in)은 생존 비트, 열, 배열, 스택과 출력 메모리를 할당합니다. 원본 생성자는 JS에서 한 번 실행하며 초기값을 표현할 수 없으면 JS 인스턴스를 반환합니다. 한 인스턴스가 한 월드를 소유합니다.
+
+## ES 모듈의 정적 숫자 메서드
+
+```js
+const { build } = require('./wasm/build.cjs');
+const result = build(source, 'dist/batch', { className: 'Physics', kernels: ['height'] });
+```
+
+`static height(time, gravity = 9.8)`처럼 입력과 결과가 숫자인 메서드를 선택합니다. 생성된 `createPhysics(module, capacity, 2)`의 `buffers`에 입력과 출력용 Float64Array 두 개가 준비됩니다. `api.height(output, input)`에 외부 배열을 넘기면 복사하며 해당 인스턴스의 버퍼를 넘기면 직접 읽고 씁니다. 숫자를 넘기면 모든 행에 같은 값을 적용합니다. 호출 시점에 불변인 숫자 정적 필드만 상수로 사용합니다. 선택하지 않은 모듈 코드나 import를 빌드 중 실행하지 않습니다.
+
+## 적용 범위
+
+검증 대상은 신뢰하는 수치 시뮬레이션입니다. 숫자와 불리언, 구조화된 조건과 for 루프, 일부 Math 연산, 열 기반 접근을 지원합니다. 슬롯·배열 인덱스는 i32 범위의 정수여야 합니다. 동적 용량 확장, 삭제 후 참조 사용, 외부 객체로의 참조 유출, 런타임 타입 변경, 임의의 콜백과 비동기 코드는 지원 범위 밖입니다. 선택적 숫자 읽기와 배열 범위 밖 읽기는 NaN으로 처리하므로 undefined 자체를 관찰하는 코드는 제외합니다. 논리식은 참거짓 판정에만 사용합니다. 출력 개수와 폭은 할당한 용량을 넘을 수 없습니다.
+
+지원하지 않는 구문을 감지하면 빌드를 중단합니다. 모든 JS 의미 차이를 정적으로 검출하지는 못합니다. 적용 전 원본과 같은 입력으로 대조하고 검증한 진입점에만 모듈을 전달하세요. 실행 중 상태를 다른 엔진으로 이전하지 않습니다.
+
+[비교 실험과 재현 방법](../docs/portable.md)

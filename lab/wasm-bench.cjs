@@ -1,4 +1,4 @@
-const { build } = require('./build.cjs');
+const { build } = require('./slime.cjs');
 const { pathToFileURL } = require('node:url');
 const assert = require('node:assert/strict');
 const input = require('./replay.cjs');

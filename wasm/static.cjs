@@ -1,0 +1,100 @@
+const { parse } = require('acorn');
+const { walk } = require('../ast.cjs');
+// Read numeric static methods directly from an ES module. Never evaluate imports.
+class StaticIR {
+    constructor(source, { className, kernels }) {
+        this.source = source;
+        const tree = parse(source, { ecmaVersion: 'latest', sourceType: 'module' });
+        const owner = tree.body
+            .map((n) => n.declaration ?? n)
+            .find((n) => n.type === 'ClassDeclaration' && n.id.name === className);
+        if (!owner || !kernels?.length) throw Error('Unsupported kernel selection');
+        this.layout = { owner };
+        this.methods = new Map();
+        this.fields = new Map();
+        this.operations = new Map();
+        this.constants = new Map();
+        for (const n of owner.body.body) {
+            if (!n.static || n.computed || n.key?.type !== 'Identifier') continue;
+            if (n.type === 'PropertyDefinition' && Number.isFinite(n.value?.value))
+                this.constants.set(n.key.name, n.value.value);
+            if (n.type === 'MethodDefinition' && kernels.includes(n.key.name))
+                this.methods.set(n, { name: n.key.name, node: n, entity: false });
+        }
+        if (kernels.some((k) => ![...this.methods.values()].some((e) => e.name === k)))
+            throw Error('Unknown numeric kernel');
+        for (const { node } of this.methods.values())
+            walk(node.value, (n, p) => {
+                if (
+                    n.type === 'MemberExpression' &&
+                    n.object.type === 'ThisExpression' &&
+                    (p.left === n ||
+                        (p.argument === n && p.type === 'UpdateExpression') ||
+                        !this.constants.has(n.property.name))
+                )
+                    throw Error('Unsupported static state');
+            });
+    }
+    summary() {
+        return {
+            version: 1,
+            owner: this.layout.owner.id.name,
+            kernels: [...this.methods.values()].map((e) => e.name),
+            constants: Object.fromEntries(this.constants),
+        };
+    }
+}
+function batches(table) {
+    return [...table.values()]
+        .map((s) => {
+            if (s.result !== 'f64' || s.signature.some((t) => t !== 'f64')) throw Error('Unsupported batch signature');
+            const args = s.signature.map((_, i) => 'self.grid[a' + i + '][i]');
+            const params = s.signature.map((_, i) => 'a' + i + ':usize').join(',');
+            return (
+                '#[no_mangle] extern "C" fn batch_' +
+                s.key +
+                '(&mut self,n:usize,out:usize,' +
+                params +
+                '){for i in 0..n{let v=self.' +
+                s.key +
+                '(' +
+                args.join(',') +
+                ');self.grid[out][i]=v;}}'
+            );
+        })
+        .join('\n');
+}
+function batchFactory(manifest) {
+    return function create(module, capacity, resident = 0) {
+        if (!Number.isSafeInteger(capacity) || capacity <= 0) throw RangeError('Invalid capacity');
+        const m = new WebAssembly.Instance(module, { env: Math }).exports;
+        const w = m.init(1, 0, 0);
+        const count = Math.max(...manifest.abi.exports.map((e) => e.signature.length));
+        if (!Number.isSafeInteger(resident) || resident < 0) throw RangeError('Invalid resident count');
+        const ptrs = Array.from({ length: count + 1 + resident }, () => m.add_array(w, capacity));
+        const views = ptrs.map((p) => new Float64Array(m.memory.buffer, p, capacity));
+        const api = { buffers: views.slice(count + 1) };
+        const ids = new Map(api.buffers.map((view, i) => [view, count + 1 + i]));
+        for (const s of manifest.abi.exports) {
+            api[s.name] = (out, ...inputs) => {
+                if (!(out instanceof Float64Array) || out.length > capacity || inputs.length > s.signature.length)
+                    throw RangeError('Invalid output or arity');
+                const slots = [];
+                for (let i = 0; i < s.signature.length; i++) {
+                    const a = inputs[i] === undefined ? manifest.abi.defaults[s.name][i] : inputs[i];
+                    slots.push(ids.get(a) ?? i);
+                    if (ids.has(a) && a.length === out.length) continue;
+                    if (typeof a === 'number') views[i].fill(a, 0, out.length);
+                    else if (a instanceof Float64Array && a.length === out.length) views[i].set(a);
+                    else throw TypeError('Invalid batch input');
+                }
+                m['batch_' + s.key](w, out.length, ids.get(out) ?? s.signature.length, ...slots);
+                if (ids.has(out)) return out;
+                out.set(views[s.signature.length].subarray(0, out.length));
+                return out;
+            };
+        }
+        return api;
+    };
+}
+module.exports = { StaticIR, batches, batchFactory };
