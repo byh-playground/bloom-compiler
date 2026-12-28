@@ -18,10 +18,11 @@ class WasmBackend {
         const ir =
             input instanceof ProgramIR || input instanceof StaticIR
                 ? input
-                : this.options.kernels
+                : require('../scope.cjs').directives(input)?.isStatic
                   ? new StaticIR(input, this.options)
                   : new ProgramIR(input);
         const { source } = ir;
+        if (ir.scope.numericFallback) throw Error('Unsupported unstable numeric intrinsic');
         const { owner } = ir.layout;
         const inferred = (ir.arrays ?? []).map((a) => a.name).filter((k) => !this.options.stacks?.includes(k));
         const arrays = [...new Set([...(this.options.arrays ?? []), ...inferred])];
@@ -39,7 +40,10 @@ class WasmBackend {
         );
         if ((!fields.length && !ir.constants) || Object.values(schema).includes(undefined))
             throw Error('Unsupported WASM storage');
-        const { bytes, tombstones, counters, lifetime, precision } = specialize(ir, schema, this.options);
+        const { bytes, tombstones, counters, lifetime, precision } = specialize(ir, schema, {
+            ...this.options,
+            entryPoints: this.options.entryPoints ?? ir.scope.names,
+        });
         const { fixed, gridType, reverse, zeroExit, links, linkReads, ranges, indexOps, limits } = indexPlan(
             ir,
             table,
@@ -342,6 +346,14 @@ class WasmBackend {
                     let a = expr(n.left),
                         b = expr(n.right),
                         op = n.operator.replace('===', '==').replace('!==', '!=');
+                    // Strict equality never coerces booleans. Evaluate both
+                    // operands in order even when their types decide the answer.
+                    if (
+                        ['===', '!=='].includes(n.operator) &&
+                        (a.t === 'bool') !== (b.t === 'bool') &&
+                        ['i32', 'f64'].includes(a.t === 'bool' ? b.t : a.t)
+                    )
+                        return obj('({let _=' + a.x + ';let _=' + b.x + ';' + (n.operator === '!==') + '})', 'bool');
                     // A missing element cannot equal any integer, including -1.
                     // Keep the checked read and avoid widening to f64 for literal comparisons.
                     if (

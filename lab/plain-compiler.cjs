@@ -5,6 +5,12 @@ const valid = (ok) => {
 };
 function compilePlain(source) {
     try {
+        const scope = require('../scope.cjs').directives(source);
+        valid(
+            scope?.entity === scope?.owner &&
+                scope?.roots.size === 1 &&
+                scope.owner.body.body.filter((x) => x.kind === 'method').length === 1,
+        );
         const ast = parseJS(source);
         const [cls, fn] = ast.body;
         valid(

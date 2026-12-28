@@ -42,10 +42,13 @@ class NumericColumns {
         this.report = Object.fromEntries([...ir.fields].map(([k, f]) => [k, f.storage]));
     }
     analyze(src) {
-        const owner = parseJS(src).body.find((n) => n.id?.name === this.layout.owner.id.name);
+        const owner = parseJS(src)
+            .body.map((n) => n.declaration ?? n)
+            .find((n) => n.id?.name === this.layout.owner.id.name);
         const methods = owner.body.body.filter(
             (m) =>
-                m.type === 'MethodDefinition' && (!m.key.name?.startsWith('$bc') || m.key.name.startsWith('$bcCall_')),
+                m.type === 'MethodDefinition' &&
+                (this.layout.selectedNames.has(m.key.name) || m.key.name.startsWith('$bcCall_')),
         );
         this.typed = new Set(Object.keys(this.report).filter((k) => this.report[k].type !== 'Array'));
         return { owner, methods };

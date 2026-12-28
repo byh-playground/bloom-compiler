@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const { compile, parseJS } = require('../compiler.cjs');
 const fs = require('node:fs');
 const source = `
+/** @bloom entity */
 class Particle {
     x=1;
     y=-3;
@@ -13,18 +14,31 @@ class Pool {
     #items;
     #at(index){return this.#items[index]}
     constructor(){this.#items=new Array(8).fill(null)}
+    /** @bloom optimize */
     add(i){this.#items[i]=new Particle()}
+    /** @bloom optimize */
     remove(i){this.#items[i]=null}
+    /** @bloom optimize */
     move(i,v){const p=this.#at(i);p.drift(v);return p.total}
+    /** @bloom optimize */
     read(i){return this.#at(i)?.x}
+    /** @bloom optimize */
     item(i){return this.#at(i)}
+    /** @bloom optimize */
     emit(i){const q=this.#at(i);return q.noisy()}
+    /** @bloom optimize */
     dynamic(i,key,v){const p=this.#at(i);p[key]=v}
+    /** @bloom optimize */
     nested(i){const p=this.#at(i);return ()=>p.x}
+    /** @bloom optimize */
     swap(i){const p=this.#at(i);this.remove(i);this.add(i);p.x+=7;return p.x}
+    /** @bloom optimize */
     fail(i){const p=this.#at(i);this.remove(i);p.x++;throw new Error("stop")}
+    /** @bloom optimize */
     shadow(i){const p=this.#at(i);{const p={x:8};if(p.x!==8)throw Error()}return p.y}
+    /** @bloom optimize */
     guard(i){const p=this.#at(i);return !p}
+    /** @bloom optimize */
     absent(i){return this.#at(i).x}
 }`;
 const out = compile(source);

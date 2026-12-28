@@ -1,5 +1,6 @@
 // Orbit Run. Steer the ship, collect fuel and dodge incoming rocks.
 // Ordinary game logic. Each wave replenishes the belt from the edges.
+/** @bloom entity */
 class Rock {
     px = 0;
     py = 0;
@@ -26,6 +27,7 @@ class Orbit {
         this.frame = 0;
         for (let i = 0; i < size; i++) this.launch(i);
     }
+    /** @bloom optimize */
     launch(i) {
         this.#belt[i] = new Rock();
         const rock = this.#at(i);
@@ -36,10 +38,12 @@ class Orbit {
         rock.dy = Math.fround(((seed % 13) - 6) * 0.1);
         rock.fuel = i % 7 === 0 ? 1 : 0;
     }
+    /** @bloom optimize */
     steer(x, y) {
         this.x = Math.min(800, Math.max(0, x));
         this.y = Math.min(600, Math.max(0, y));
     }
+    /** @bloom optimize */
     advanceFrame() {
         if (this.shield <= 0) return;
         this.frame++;
@@ -61,6 +65,7 @@ class Orbit {
             }
         }
     }
+    /** @bloom optimize */
     draw(buffer) {
         let p = 0;
         for (let i = 0; i < this.size; i++) {

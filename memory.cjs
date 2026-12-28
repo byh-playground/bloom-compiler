@@ -2,7 +2,7 @@
 const { walk } = require('./ast.cjs');
 // Constructor syntax supplies hints only. The actual owner decides the storage,
 // offsets and lengths, including views formed by branches and local aliases.
-function arrayMemory(owner) {
+function arrayMemory(owner, selected) {
     const locals = new Map(),
         fields = new Map(),
         used = new Set();
@@ -37,7 +37,7 @@ function arrayMemory(owner) {
     }
     for (const m of owner.body.body) {
         if (m.type === 'PropertyDefinition' && m.key.type === 'Identifier') fields.set(m.key.name, describe(m.value));
-        if (m.type !== 'MethodDefinition') continue;
+        if (m.type !== 'MethodDefinition' || !selected.has(m)) continue;
         walk(m.value.body, (n) => {
             if (m.kind === 'constructor') {
                 if (n.type === 'VariableDeclarator') locals.set(n.id.name, describe(n.init));

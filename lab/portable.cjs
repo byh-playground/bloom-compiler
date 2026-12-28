@@ -6,7 +6,8 @@ const { pathToFileURL } = require('node:url');
 const { build } = require('../wasm/build.cjs');
 const { WasmBackend } = require('../wasm/emit.cjs');
 const { example, options } = require('./slime.cjs');
-const source = `class Grain{
+const source = `/** @bloom entity */
+class Grain{
  size=0;
  update(n){this.size=n}
 }
@@ -14,9 +15,13 @@ class Terrain{
  #map;
  #get(n){return this.#map[n]}
  constructor(n){this.#map=new Array(n).fill(null)}
+ /** @bloom optimize */
  add(i,v){this.#map[i]=new Grain();this.#get(i).update(v)}
+ /** @bloom optimize */
  drop(i){this.#map[i]=null}
+ /** @bloom optimize */
  occupied(i){const a=this.#get(i);return !!a}
+ /** @bloom optimize */
  sample(i){const a=this.#get(i);if(!a)return -1;return a.size}
 }`;
 async function test(dir) {
@@ -37,7 +42,7 @@ async function test(dir) {
     assert.throws(() => a.add(1, 'a'), TypeError);
     const sc = `export class Resistance{
  static base=0.25;
- static drag(x,v=this.base){return x*v}
+ /** @bloom optimize */ static drag(x,v=this.base){return x*v}
  static external(v){return external(v)}
  }`;
     const numeric = build(sc, path.join(dir, 'static'), { className: 'Resistance', kernels: ['drag'] });

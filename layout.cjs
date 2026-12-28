@@ -14,37 +14,39 @@ const constant = (n) =>
         n.argument.type === 'Literal' &&
         Number.isFinite(n.argument.value));
 class Layout {
-    constructor(ast, text) {
-        const classes = ast.body.filter((n) => n.type === 'ClassDeclaration');
+    constructor(scope, reached, text) {
+        const classes = [scope.owner, scope.entity];
         const candidates = [];
-        for (const owner of classes)
-            for (const m of owner.body.body) {
-                const block = m.value?.body?.body;
-                const arg = block?.[0]?.argument;
-                if (
-                    m.key?.type === 'PrivateIdentifier' &&
-                    m.kind === 'method' &&
-                    !m.static &&
-                    !m.value.async &&
-                    !m.value.generator &&
-                    m.value.params.length === 1 &&
-                    m.value.params[0].type === 'Identifier' &&
-                    block.length === 1 &&
-                    block[0].type === 'ReturnStatement' &&
-                    arg?.computed &&
-                    !arg.optional &&
-                    arg.property.type === 'Identifier' &&
-                    arg.property.name === m.value.params[0].name &&
-                    self(arg.object, arg.object.property?.name)
-                )
-                    candidates.push({ owner, lookup: m, store: arg.object.property.name });
-            }
+        const owner = scope.owner;
+        for (const m of owner.body.body) {
+            if (!reached.has(m)) continue;
+            const block = m.value?.body?.body;
+            const arg = block?.[0]?.argument;
+            if (
+                m.key?.type === 'PrivateIdentifier' &&
+                m.kind === 'method' &&
+                !m.static &&
+                !m.value.async &&
+                !m.value.generator &&
+                m.value.params.length === 1 &&
+                m.value.params[0].type === 'Identifier' &&
+                block.length === 1 &&
+                block[0].type === 'ReturnStatement' &&
+                arg?.computed &&
+                !arg.optional &&
+                arg.property.type === 'Identifier' &&
+                arg.property.name === m.value.params[0].name &&
+                self(arg.object, arg.object.property?.name)
+            )
+                candidates.push({ owner, lookup: m, store: arg.object.property.name });
+        }
         requireShape(candidates.length === 1, 'expected one private indexed lookup');
         Object.assign(this, candidates[0]);
         this.key = this.lookup.key.name;
         this.text = text;
         this.writes = new Map();
         this.inspect(classes);
+        requireShape(this.entity === scope.entity, 'Wrong @bloom entity');
     }
     inspect(classes) {
         const { owner, lookup, store } = this;

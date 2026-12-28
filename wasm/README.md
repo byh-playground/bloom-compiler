@@ -9,6 +9,8 @@ rustup component add rustfmt
 npm run verify:portable
 ```
 
+[주석 지정](../docs/opt-in.md)이 먼저입니다. `build`는 진입점 주석이 없는 소스에 대해 원문을 어댑터 경로에 복사하고 `module: null`을 반환합니다. 기존 출력 경로의 낡은 WASM은 삭제합니다. 주석이 잘못됐거나 변환을 지원하지 않으면 명시적 WASM 빌드는 진단 오류를 냅니다.
+
 ## 고정 크기 객체 풀
 
 ```js
@@ -37,7 +39,11 @@ const wasm = build(ir, 'dist/orbit', { outputs: { draw: 3 } });
 
 ```js
 const { build } = require('./wasm/build.cjs');
-const result = build(source, 'dist/batch', { className: 'Physics', kernels: ['height'] });
+const source = `export class Physics {
+    /** @bloom optimize */
+    static height(time, gravity = 9.8) { return gravity * time * time / 2 }
+}`;
+const result = build(source, 'dist/batch');
 ```
 
 `static height(time, gravity = 9.8)`처럼 입력과 결과가 숫자인 메서드를 선택합니다. 생성된 `createPhysics(module, capacity, 2)`의 `buffers`에 입력과 출력용 Float64Array 두 개가 준비됩니다. `api.height(output, input)`에 외부 배열을 넘기면 복사하며 해당 인스턴스의 버퍼를 넘기면 직접 읽고 씁니다. 숫자를 넘기면 모든 행에 같은 값을 적용합니다. 호출 시점에 불변인 숫자 정적 필드만 상수로 사용합니다. 선택하지 않은 모듈 코드나 import를 빌드 중 실행하지 않습니다.

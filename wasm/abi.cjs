@@ -24,6 +24,15 @@ function analyze(
     { entryPoints, constructorDefaults = [], arrays = [], stacks = [], host = [], outputs = {}, integers = [] } = {},
 ) {
     const entries = [...ir.methods.values()].filter((m) => m.node.kind !== 'constructor');
+    for (const name of host) {
+        if (entries.some((e) => !e.entity && e.name === name)) throw Error('Unsupported host dependency ' + name);
+        const node = ir.layout.owner.body.body.find(
+            (m) => m.kind === 'method' && !m.static && !m.computed && m.key.name === name,
+        );
+        if (!node) throw Error('Unsupported host method ' + name);
+        entries.push({ name, node, entity: false });
+    }
+    if (entryPoints?.some((k) => !ir.scope.names.includes(k))) throw Error('Unsupported unmarked entry point');
     const selected = entries.filter((m) => m.entity || !host.includes(m.name));
     const table = new Map(),
         state = new Map(),
@@ -180,7 +189,7 @@ function analyze(
     const exports = [...table.values()]
         .filter(
             (s) =>
-                (!entryPoints || entryPoints.includes(s.entry.name)) &&
+                (entryPoints ?? ir.scope.names).includes(s.entry.name) &&
                 !s.entry.entity &&
                 !s.signature.some((t) => ['grid', 'slot'].includes(t)),
         )

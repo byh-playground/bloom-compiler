@@ -1,14 +1,17 @@
-const { parse } = require('acorn');
+const { directives } = require('../scope.cjs');
 const { walk } = require('../ast.cjs');
 // Read numeric static methods directly from an ES module. Never evaluate imports.
 class StaticIR {
-    constructor(source, { className, kernels }) {
+    constructor(source, { className, kernels }, scope = directives(source)) {
         this.source = source;
-        const tree = parse(source, { ecmaVersion: 'latest', sourceType: 'module' });
-        const owner = tree.body
-            .map((n) => n.declaration ?? n)
-            .find((n) => n.type === 'ClassDeclaration' && n.id.name === className);
-        if (!owner || !kernels?.length) throw Error('Unsupported kernel selection');
+
+        if (!scope?.isStatic || (className && scope.owner.id.name !== className))
+            throw Error('Unsupported kernel selection: expected @bloom optimize');
+        const { owner } = scope;
+        kernels ??= scope.names;
+        if (!kernels.length || kernels.some((k) => !scope.names.includes(k)))
+            throw Error('Unsupported unmarked kernel');
+        this.scope = scope;
         this.layout = { owner };
         this.methods = new Map();
         this.fields = new Map();

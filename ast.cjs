@@ -1,6 +1,6 @@
 'use strict';
 const { parse } = require('acorn');
-const parseJS = (s) => parse(s, { ecmaVersion: 'latest' });
+const parseJS = (s) => parse(s, { ecmaVersion: 'latest', sourceType: 'module' });
 function walk(n, visit, p = null) {
     if (!n?.type || visit(n, p) === false) return;
     for (const v of Object.values(n)) {

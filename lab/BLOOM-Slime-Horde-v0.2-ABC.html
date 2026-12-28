@@ -1100,16 +1100,19 @@ class UnitView {
   get canDivide() {
     return (this.kind === 1 || this.kind === 2) && this.mass >= 20;
   }
+  /** @bloom optimize */
   releaseMass() {
     const part = this.kind === 1 ? 10 : this.mass * 0.5;
     this.mass -= part;
     return part;
   }
+  /** @bloom optimize */
   feedOn(corpse, rate) {
     const amount = Math.min(corpse.mass, rate);
     this.mass += amount;
     corpse.mass -= amount;
   }
+  /** @bloom optimize */
   absorb(other) {
     this.mass += other.mass;
     this.flash = 5;

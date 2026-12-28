@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const { compile } = require('../compiler.cjs');
 // Inspect emitted storage only in this test, without exposing a new gameplay API.
 const source = `
+/** @bloom entity */
 class RecordItem {
     small=1;
     signed=-1;
@@ -18,23 +19,41 @@ class Scene {
     #pool;
     #find(i){return this.#pool[i]}
     constructor(){this.#pool=new Array(2).fill(null)}
+    /** @bloom optimize */
     spawn(i){this.#pool[i]=new RecordItem()}
+    /** @bloom optimize */
     erase(i){this.#pool[i]=null}
+    /** @bloom optimize */
     get(i){return this.#find(i)}
+    /** @bloom optimize */
     read(i){return this.#find(i)?.small}
+    /** @bloom optimize */
     set(i,v){return this.#find(i).small=v}
+    /** @bloom optimize */
     setSigned(i,v){return this.#find(i).signed=v}
+    /** @bloom optimize */
     setDouble(i,v){return this.#find(i).fraction=v}
+    /** @bloom optimize */
     setSingle(i,v){this.#find(i).setFloat(v)}
+    /** @bloom optimize */
     increment(i){return this.#find(i).advance()}
+    /** @bloom optimize */
     decrement(i){return --this.#find(i).small}
+    /** @bloom optimize */
     addDuringGrowth(i){return this.#find(i).sum+=this.allocate()}
+    /** @bloom optimize */
     together(i){return this.#find(i).sum+=this.#find(i).sum*=2}
+    /** @bloom optimize */
     conditional(i){return this.#find(i).mixed||='empty'}
+    /** @bloom optimize */
     update(i,v){this.#find(i).sum+=v}
+    /** @bloom optimize */
     chain(i,v){return this.#find(i).small=this.#find(i).signed=v}
+    /** @bloom optimize */
     text(i){this.#find(i).mixed='string'}
+    /** @bloom optimize */
     grow(i){this.#find(i).signed=this.allocate()}
+    /** @bloom optimize */
     allocate(){for(let k=2;k<80;k++)this.spawn(k);return 42}
 }`;
 const compiled = compile(source);

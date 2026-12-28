@@ -1,6 +1,7 @@
 'use strict';
 const { arrayMemory, bindMemory } = require('./memory.cjs');
-const { walk, parseJS } = require('./ast.cjs');
+const { walk } = require('./ast.cjs');
+const { directives, poolScope } = require('./scope.cjs');
 const { Layout, self } = require('./layout.cjs');
 const { Evidence, observeWrite } = require('./evidence.cjs');
 const { live } = require('./life.cjs');
@@ -9,12 +10,16 @@ const { bounds, intervals } = require('./ranges.cjs');
 // A source-backed IR: structured control flow remains in the syntax tree.
 // Operations are indexed by node identity, never by text or field position.
 class ProgramIR {
-    constructor(source, tree = parseJS(source)) {
+    constructor(source, scope = directives(source)) {
+        const { selected, reached } = poolScope(scope);
+        this.scope = scope;
+        this.selected = selected;
+        const { tree } = scope;
         this.source = source;
         this.tree = tree;
-        this.layout = new Layout(tree, (n) => source.slice(n.start, n.end));
+        this.layout = new Layout(scope, reached, (n) => source.slice(n.start, n.end));
         const { owner, entity } = this.layout;
-        this.arrays = arrayMemory(owner);
+        this.arrays = arrayMemory(owner, selected);
         this.operations = new Map();
         this.methods = new Map();
         this.fields = new Map();
@@ -26,7 +31,7 @@ class ProgramIR {
             }
         for (const cls of [owner, entity])
             for (const m of cls.body.body) {
-                if (m.type !== 'MethodDefinition' || m === this.layout.lookup) continue;
+                if (m.type !== 'MethodDefinition' || m === this.layout.lookup || !selected.has(m)) continue;
                 this.methods.set(m, {
                     node: m,
                     entity: cls === entity,
@@ -174,7 +179,8 @@ class ProgramIR {
     }
     summary() {
         return {
-            version: 1,
+            version: 2,
+            roots: this.scope.names,
             arrays: this.arrays.map((a) => ({ ...a })),
             fields: Object.fromEntries([...this.fields].map(([k, f]) => [k, f.storage.type])),
             methods: [...this.methods.values()].map((m) => ({

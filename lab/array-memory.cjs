@@ -25,19 +25,21 @@ module.exports = async function checkMemory(dir, base) {
  this.same=this.words;
  this.empty=this.tail.subarray(n);`;
     const methods =
-        types.map((t, i) => 'write' + i + '(i,v){this.v' + i + '[i]=v;return this.v' + i + '[i]}').join('\n') +
+        types
+            .map((t, i) => '/** @bloom optimize */ write' + i + '(i,v){this.v' + i + '[i]=v;return this.v' + i + '[i]}')
+            .join('\n') +
         `
- setWord(i,v){this.words[i]=v;return this.tail[i]}
- setByte(i,v){this.bytes[i]=v;return this.words[0]}
- fillTail(v){this.tail.fill(v);return this.tail.length}
- alias(){return this.same===this.words}
- distinct(){return this.tail===this.words}
- increment(i,v){this.bytes[i]+=v;return this.bytes[i]}
- end(i){return this.empty[i]}
+ /** @bloom optimize */ setWord(i,v){this.words[i]=v;return this.tail[i]}
+ /** @bloom optimize */ setByte(i,v){this.bytes[i]=v;return this.words[0]}
+ /** @bloom optimize */ fillTail(v){this.tail.fill(v);return this.tail.length}
+ /** @bloom optimize */ alias(){return this.same===this.words}
+ /** @bloom optimize */ distinct(){return this.tail===this.words}
+ /** @bloom optimize */ increment(i,v){this.bytes[i]+=v;return this.bytes[i]}
+ /** @bloom optimize */ end(i){return this.empty[i]}
 `;
     const source = base
         .replace('constructor(n){', 'constructor(n){' + init)
-        .replace(' occupied(i)', methods + ' occupied(i)');
+        .replace(' /** @bloom optimize */\n occupied(i)', methods + ' /** @bloom optimize */ occupied(i)');
     const ir = new ProgramIR(source),
         js = compile(ir);
     assert.equal(js.report.mode, 'columns');

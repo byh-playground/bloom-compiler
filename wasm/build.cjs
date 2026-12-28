@@ -12,12 +12,13 @@ function build(input, dir, options = {}, name = 'game') {
     const adapter = path.join(dir, name + '.mjs');
     for (const p of [file, adapter, path.join(dir, 'manifest.json'), path.join(dir, name + '.rs')])
         fs.rmSync(p, { force: true });
-    const ir =
-        input instanceof ProgramIR || input instanceof StaticIR
-            ? input
-            : options.kernels
-              ? new StaticIR(input, options)
-              : new ProgramIR(input);
+    const prepared = input instanceof ProgramIR || input instanceof StaticIR;
+    const scope = prepared ? input.scope : require('../scope.cjs').directives(input);
+    if (!scope) {
+        fs.writeFileSync(adapter, input);
+        return { adapter, module: null, manifest: { status: 'original', reason: 'no @bloom optimize' } };
+    }
+    const ir = prepared ? input : scope.isStatic ? new StaticIR(input, options, scope) : new ProgramIR(input, scope);
     const source = ir.source;
     const { rust, insertion, ...manifest } = new WasmBackend(options).generate(ir);
     fs.writeFileSync(path.join(dir, name + '.rs'), rust);

@@ -2,14 +2,19 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { build } = require('../wasm/build.cjs');
-const src = `class Particle { size=0; update(n){this.size=n} }
+const src = `/** @bloom entity */
+class Particle { size=0; update(n){this.size=n} }
 class Field {
  #cells;
  #get(n){return this.#cells[n]}
  constructor(n){this.#cells=new Array(n).fill(null)}
+ /** @bloom optimize */
  add(i,v){this.#cells[i]=new Particle();this.#get(i).update(v)}
+ /** @bloom optimize */
  drop(i){this.#cells[i]=null}
+ /** @bloom optimize */
  occupied(i){const a=this.#get(i);return !!a}
+ /** @bloom optimize */
  sample(i){const a=this.#get(i);if(!a)return -1;return a.size}
 }`;
 
@@ -29,7 +34,8 @@ module.exports = async function audit(dir) {
         compare(id, check(createField(null, 4)), check(w));
         return b.manifest.passes;
     }
-    const add = (method) => src.replace(' occupied(i)', ' ' + method + '\n occupied(i)');
+    const add = (method) => src.replace(' occupied(i)', ' ' + method + '\n /** @bloom optimize */ occupied(i)');
+    await run('strict', add('check(i){return (i>0)===1?3:6}'), {}, (o) => [o.check(0), o.check(1)]);
     await run('bool', add('has(i){const found = !!this.#get(i);return found}'), {}, (o) => {
         o.add(1, 3);
         return [o.has(1), typeof o.has(1)];
@@ -83,7 +89,7 @@ module.exports = async function audit(dir) {
         (o) => [o.getAlert(), typeof o.getAlert()],
     );
     const k =
-        'export class K{static lo(x,y){return Math.min(x,y)} static hi(x,y){return Math.max(x,y)} static small(x){return Math.min(0,x)} static clamp(x){return Math.max(0,Math.sqrt(x))} static toInt(x){return x|0} static plus(x,b=1){return x+b}}';
+        'export class K{/** @bloom optimize */ static lo(x,y){return Math.min(x,y)} /** @bloom optimize */ static hi(x,y){return Math.max(x,y)} /** @bloom optimize */ static small(x){return Math.min(0,x)} /** @bloom optimize */ static clamp(x){return Math.max(0,Math.sqrt(x))} /** @bloom optimize */ static toInt(x){return x|0} /** @bloom optimize */ static plus(x,b=1){return x+b}}';
 
     const b = build(k, path.join(dir, 'batch'), {
             className: 'K',
@@ -171,7 +177,7 @@ module.exports = async function audit(dir) {
     const opts = { arrays: ['head', 'next'], indexArrays: true, indexState: ['center', 'width'] };
     const checked = scan.replace(
         'scan(){',
-        'matches(i){return this.head[i]===0} different(i){return this.next[i]!==-1} scan(){',
+        'matches(i){return this.head[i]===0} /** @bloom optimize */ different(i){return this.next[i]!==-1} /** @bloom optimize */ scan(){',
     );
     await run('checked', checked, opts, (o) =>
         [-1, -0, 0.5, 1, NaN, Infinity, 2147483648, 4294967296].map((i) => [o.matches(i), o.different(i)]),
