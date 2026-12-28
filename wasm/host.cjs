@@ -1,6 +1,6 @@
 // Build-time factory for the trusted sample. No eval or JS field access in the WASM tick.
 function factory(Battle, manifest) {
-    const types = { f32: Float32Array, u8: Uint8Array, i32: Int32Array };
+    const types = { f32: Float32Array, f64: Float64Array, u8: Uint8Array, i32: Int32Array };
     class WasmBattle {
         constructor(module, n, initial) {
             const m = new WebAssembly.Instance(module, { env: Math }).exports;

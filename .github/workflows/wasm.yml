@@ -16,3 +16,4 @@ jobs:
             - run: rustup target add wasm32-unknown-unknown
             - run: rustup component add rustfmt
             - run: node wasm/test.cjs --large
+            - run: node lab/backends.cjs

@@ -1,5 +1,6 @@
 const { walk, apply } = require('./ast.cjs');
-const { self, requireShape: check } = require('./layout.cjs');
+
+const { requireShape: check } = require('./layout.cjs');
 const identifier = (n) => n?.type === 'Identifier';
 const fieldKey = (n, p) => p?.type === 'MemberExpression' && p.property === n && !p.computed;
 const unsupported = new Set([
@@ -14,7 +15,13 @@ const unsupported = new Set([
     'TaggedTemplateExpression',
 ]);
 class MethodPlan {
-    constructor(layout, method) {
+    constructor(layout, entry, ir, lifetime) {
+        this.entry = entry;
+        this.ir = ir;
+        this.lifetime = lifetime;
+        this.nonnull = 0;
+        const method = entry.node;
+        this.leaf = lifetime && !entry.mutates && !entry.unknown && !entry.aliases.size && !entry.holdsWrite;
         this.layout = layout;
         this.method = method;
         this.aliases = new Map();
@@ -30,11 +37,11 @@ class MethodPlan {
         this.patches.push([n.start, n.end, v]);
     }
     lookup(n) {
-        return n?.type === 'CallExpression' && self(n.callee, this.layout.key);
+        return this.ir.operations.get(n)?.op === 'lookup';
     }
     row(n) {
         if (this.lookup(n)) {
-            const arg = n.arguments[0];
+            const arg = this.ir.operations.get(n).index;
             check(
                 !n.optional && n.arguments.length === 1 && (identifier(arg) || arg.type === 'Literal'),
                 'complex lookup index',
@@ -153,8 +160,8 @@ class MethodPlan {
                 this.replace(n, '0');
                 return false;
             }
-            const write = this.layout.writes.get(n);
-            if (write) {
+            const write = this.ir.operations.get(n);
+            if (write?.op === 'create' || write?.op === 'erase') {
                 check(identifier(write.index) || write.index.type === 'Literal', 'complex slot index');
                 check(!this.aliases.has(write.index.name), 'entity as index');
                 this.replace(n, 'this.#$bcSet(' + this.text(write.index) + ',' + write.fresh + ')');
@@ -176,8 +183,11 @@ class MethodPlan {
                     if (access.optional) check(p?.type === 'ChainExpression', 'extended optional chain');
                     const key = access.property.name;
                     check(access.property.type === 'Identifier', 'private access');
-                    const index = '(' + row + '||this.#$bcRequire())';
+                    const stable = this.lifetime && this.ir.operations.get(access)?.guarded && !access.optional;
+                    if (stable) this.nonnull++;
+                    const index = stable ? row : '(' + row + '||this.#$bcRequire())';
                     if (!call && this.layout.fields.has(key)) {
+                        check(this.ir.operations.get(access)?.field === key, 'missing field operation');
                         this.columns.add(key);
                         if (access.optional) this.layout.optional.add(key);
                         this.replace(n, '$bcCol_' + key + '[' + (access.optional ? '(' + row + '||0)' : index) + ']');
@@ -230,6 +240,7 @@ class MethodPlan {
             this.patches.map(([a, b, v]) => [a - start, b - start, v]),
         );
         const bindings = [...this.columns].map((k) => 'const $bcCol_' + k + '=this.#$bcData.' + k + ';').join('');
+        if (this.leaf) return '{' + bindings + inner + '\n}';
         return '{this.#$bcDepth++;try{' + bindings + inner + '\n}finally{this.#$bcLeave()}}';
     }
 }
