@@ -1,0 +1,97 @@
+// Benchmark ABI. One World per instance, single threaded. Buffers never resize.
+#[link(wasm_import_module = "env")]
+extern "C" {
+    fn sin(t: f64) -> f64;
+    fn cos(t: f64) -> f64;
+}
+macro_rules! layout {
+    ($($name:ident:$ty:ty),*) => {
+        struct Columns { $($name: Vec<$ty>),* }
+        impl Columns {
+            fn new(n: usize) -> Self {
+                Self { $($name: vec![0 as $ty; n]),* }
+            }
+            fn ptrs(&mut self) -> Vec<usize> {
+                vec![$(self.$name.as_mut_ptr() as usize),*]
+            }
+        }
+    }
+}
+layout!(LAYOUT_COLUMNS);
+fn sq(x: f64) -> f64 {
+    x * x
+}
+struct World {
+    c: Columns,
+    p: Vec<usize>,
+    grid: [Vec<i32>; 6],
+    buf: Vec<f32>,
+    free: Vec<usize>,
+    count: usize,
+    ally: usize,
+    enemy: usize,
+    kills: usize,
+    tick: usize,
+    w: f64,
+    h: f64,
+    gw: usize,
+    mx: f64,
+    my: f64,
+    split: bool,
+    merge: bool,
+    absorb: bool,
+    st: usize,
+    mt: usize,
+}
+#[no_mangle]
+extern "C" fn init(n: usize, cap: usize, w: usize, h: usize, gw: usize, len: usize) -> *mut World {
+    let mut c = Columns::new(cap);
+    let mut p = c.ptrs();
+    let mut grid: [Vec<i32>; 6] = std::array::from_fn(|_| vec![-1; len]);
+    for a in &mut grid {
+        p.push(a.as_mut_ptr() as usize)
+    }
+    let mut buf = vec![0f32; cap * 6];
+    p.push(buf.as_mut_ptr() as usize);
+    Box::into_raw(Box::new(World {
+        c,
+        p,
+        grid,
+        buf,
+        free: Vec::with_capacity(cap),
+        count: 2 * n,
+        ally: n,
+        enemy: n,
+        kills: 0,
+        tick: 0,
+        w: w as f64,
+        h: h as f64,
+        gw,
+        mx: 0.,
+        my: 0.,
+        split: false,
+        merge: false,
+        absorb: false,
+        st: 0,
+        mt: 0,
+    }))
+}
+impl World {
+    #[no_mangle]
+    extern "C" fn ptr(&self, i: usize) -> usize {
+        self.p[i]
+    }
+    #[no_mangle]
+    extern "C" fn stat(&self, i: usize) -> usize {
+        [
+            self.ally,
+            self.enemy,
+            self.kills,
+            self.tick,
+            self.count,
+            self.free.len(),
+            self.free.as_ptr() as usize,
+        ][i]
+    }
+    METHOD_BODIES
+}
