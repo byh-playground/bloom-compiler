@@ -1,24 +1,8 @@
 'use strict';
 const fs = require('node:fs'),
     path = require('node:path');
-const { parse } = require('acorn');
-const schema = {
-    x: 'f32',
-    y: 'f32',
-    mass: 'f32',
-    offsetX: 'f32',
-    offsetY: 'f32',
-    velocityX: 'f32',
-    velocityY: 'f32',
-    kind: 'u8',
-    cooldown: 'u8',
-    flash: 'u8',
-    marked: 'u8',
-    targetId: 'i32',
-    partnerId: 'i32',
-    cellId: 'i32',
-    next: 'i32',
-};
+const { ProgramIR } = require('../ir.cjs');
+const storageTypes = { Float32Array: 'f32', Float64Array: 'f64', Uint8Array: 'u8', Int32Array: 'i32' };
 const grids = ['a', 'e', 'food', 'front', 'guard', 'queue'];
 const battleArgs = {
     field: [],
@@ -39,21 +23,24 @@ const obj = (x, t = 'i32') => ({ x, t });
 
 // A closed, trusted example. Specialize the two-army benchmark only.
 class SlimeBackend {
-    generate(source) {
-        const tree = parse(source, { ecmaVersion: 'latest' });
-        const [unit, owner] = tree.body;
+    generate(input) {
+        const ir = input instanceof ProgramIR ? input : new ProgramIR(input);
+        const { tree, source } = ir;
+        const { entity: unit, owner } = ir.layout;
+        const schema = Object.fromEntries([...ir.fields].map(([name, f]) => [name, storageTypes[f.storage.type]]));
+        if (schema.next || Object.values(schema).includes(undefined) || !schema.x || !schema.kind)
+            throw Error('Unsupported WASM storage');
+        schema.next = 'i32';
         if (tree.body.length !== 2 || unit.id?.name !== 'Unit' || owner.id?.name !== 'Battle')
             throw Error('Expected Unit and Battle');
-        const methods = owner.body.body,
-            fields = unit.body.body.filter((m) => m.type === 'PropertyDefinition');
-        const helpers = unit.body.body.filter((m) => m.type === 'MethodDefinition');
+        const entries = [...ir.methods.values()];
+        const methods = entries.filter((m) => !m.entity).map((m) => m.node);
+        const fields = [...ir.fields.values()];
+        const helpers = entries.filter((m) => m.entity).map((m) => m.node);
         const unitArgs = { canDivide: [], releaseMass: [], feedOn: ['slot', 'f64'], absorb: ['slot'] };
         const unitResult = { canDivide: 'bool', releaseMass: 'f64' };
         const expected = Object.keys(schema).slice(0, -1);
-        if (
-            fields.map((f) => f.key.name).join() !== expected.join() ||
-            helpers.map((m) => m.key.name).join() !== Object.keys(unitArgs).join()
-        )
+        if (helpers.map((m) => m.key.name).join() !== Object.keys(unitArgs).join())
             throw Error('Unsupported Unit layout');
         const signatures = { ...battleArgs, ...unitArgs },
             results = { ...battleResults, ...unitResult };
@@ -73,7 +60,7 @@ class SlimeBackend {
         const wide = (l, r) => (l.t === 'f64' || r.t === 'f64' ? 'f64' : l.t);
         let locals, method, label, loopId;
         function member(n, write = false) {
-            const key = n.property.name,
+            const key = ir.operations.get(n)?.field ?? n.property.name,
                 root = text(n.object);
             if (!n.computed) {
                 const slot =
@@ -86,9 +73,14 @@ class SlimeBackend {
                             : null;
                 if (slot?.t === 'slot') {
                     if (key === 'canDivide') return obj('self.canDivide(' + slot.x + ')', 'bool');
-                    if (!expected.includes(key) || (n.optional && key !== 'kind')) fail(n);
+                    if (
+                        !expected.includes(key) ||
+                        ir.operations.get(n)?.field !== key ||
+                        (n.optional && key !== 'kind')
+                    )
+                        fail(n);
                     const ref = obj('self.c.' + key + '[' + slot.x + ' as usize]', schema[key]);
-                    const t = ref.t === 'f32' ? 'f64' : 'i32';
+                    const t = ['f32', 'f64'].includes(ref.t) ? 'f64' : 'i32';
                     return write ? ref : obj(cast(ref, t), t);
                 }
             }
@@ -131,11 +123,15 @@ class SlimeBackend {
             const name = n.callee.property.name,
                 root = text(n.callee.object),
                 args = n.arguments.map(expr);
-            if (root === 'this' && name === 'unit' && n.callee.property.type === 'PrivateIdentifier')
-                return obj(cast(args[0], 'i32'), 'slot');
+            if (ir.operations.get(n)?.op === 'lookup' && args.length === 1) return obj(cast(args[0], 'i32'), 'slot');
             if (Object.hasOwn(unitArgs, name)) {
                 const receiver = expr(n.callee.object);
-                if (receiver.t !== 'slot' || args.length !== unitArgs[name].length) fail(n);
+                if (
+                    ir.operations.get(n)?.op !== 'invoke' ||
+                    receiver.t !== 'slot' ||
+                    args.length !== unitArgs[name].length
+                )
+                    fail(n);
                 return obj(
                     'self.' +
                         name +
@@ -227,27 +223,21 @@ class SlimeBackend {
                     );
                 }
                 case 'AssignmentExpression': {
-                    if (n.left.type === 'MemberExpression' && text(n.left.object) === 'this.#units') {
-                        const slot = cast(expr(n.left.property), 'usize');
-                        if (n.right.type === 'Literal' && n.right.value === null)
-                            return obj('{self.c.kind[' + slot + ']=0;}', '()');
-                        if (
-                            n.right.type !== 'NewExpression' ||
-                            n.right.callee.name !== 'Unit' ||
-                            n.right.arguments.length
-                        )
-                            fail(n);
+                    const op = ir.operations.get(n);
+                    if (op?.op === 'create' || op?.op === 'erase') {
+                        const slot = cast(expr(op.index), 'usize');
+                        if (op.op === 'erase') return obj('{self.c.kind[' + slot + ']=0;}', '()');
                         return obj(
                             '{' +
                                 fields
                                     .map(
                                         (f) =>
                                             'self.c.' +
-                                            f.key.name +
+                                            f.name +
                                             '[' +
                                             slot +
                                             ']=' +
-                                            cast(expr(f.value), schema[f.key.name]) +
+                                            cast(expr(f.initial), schema[f.name]) +
                                             ';',
                                     )
                                     .join('') +
@@ -289,6 +279,7 @@ class SlimeBackend {
                         .map((d) => {
                             const key = d.id.name;
                             const val = d.init ? expr(d.init) : obj('0.0_f64', 'f64');
+                            if (val.t === 'slot' && ir.operations.get(d)?.op !== 'bind') fail(d);
                             if (val.t.startsWith('array:')) {
                                 locals.set(key, val);
                                 return '';
@@ -397,6 +388,8 @@ class SlimeBackend {
             .replace('METHOD_BODIES', () => [...helpers, ...selected].map(emit).join('\n'));
         return {
             rust,
+            ir: ir.summary(),
+            store: ir.layout.store,
             insertion: owner.body.start + 1,
             methods: [...helpers, ...selected].map((m) => m.key.name),
             schema,

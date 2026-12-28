@@ -4,6 +4,8 @@
 
 [슬라임 원본](examples/slime.js) · [컴파일러](compiler.cjs) · [지원 범위와 재현 방법](docs/handoff.md)
 
+[공통 IR과 슬라임 성능 비교](docs/handoff.md) · [Rust 및 WASM 설정](wasm/README.md)
+
 ## 바로 실행하기
 
 Node.js 24에서 실행합니다.

@@ -1,14 +1,16 @@
 'use strict';
 const { parseJS, walk, apply } = require('./ast.cjs');
-const { Layout, requireShape: check } = require('./layout.cjs');
+const { ProgramIR } = require('./ir.cjs');
+const { requireShape: check } = require('./layout.cjs');
 const { NumericColumns } = require('./numeric.cjs');
 const { MethodPlan } = require('./method.cjs');
 const { visitsPoolInLoop, lowerLookups } = require('./object-mode.cjs');
-function compile(src, { enabled = true, storage = 'auto', typed = true } = {}) {
+function compile(input, { enabled = true, storage = 'auto', typed = true, ranges = true, lifetime = true } = {}) {
+    const src = input instanceof ProgramIR ? input.source : input;
     const original = (reason) => ({ code: src, report: { status: 'original', reason } });
     if (!enabled) return original('disabled');
     try {
-        const ast = parseJS(src),
+        const ast = input instanceof ProgramIR ? input.tree : parseJS(src),
             text = (n) => src.slice(n.start, n.end);
 
         let numericFallback = typed ? undefined : 'disabled';
@@ -70,19 +72,23 @@ function compile(src, { enabled = true, storage = 'auto', typed = true } = {}) {
             }
             return original('no eligible accessor pairs');
         }
-        const layout = new Layout(ast, text);
+        const ir = input instanceof ProgramIR ? input : new ProgramIR(src, ast);
+        const layout = Object.assign(Object.create(ir.layout), { optional: new Set() });
+        const stats = { nonnull: 0, leaf: 0, range: 0, direct: 0 };
         const { owner, lookup } = layout;
         const plans = [];
         const methods = [],
             edits = [],
             helpers = new Map();
         let writes = 0;
-        for (const m of owner.body.body) {
+        for (const entry of ir.methods.values()) {
+            if (entry.entity) continue;
+            const m = entry.node;
             if (m.type !== 'MethodDefinition' || m === lookup) continue;
             const result = { name: text(m.key), status: 'original' };
             methods.push(result);
             plans.push({ method: m, result });
-            const plan = new MethodPlan(layout, m);
+            const plan = new MethodPlan(layout, entry, ir, lifetime);
             try {
                 const output = plan.analyze();
                 if (!output) {
@@ -93,6 +99,8 @@ function compile(src, { enabled = true, storage = 'auto', typed = true } = {}) {
                 edits.push([body.start, body.end, output]);
                 for (const [k, v] of plan.helpers) helpers.set(k, v);
                 writes += plan.writes;
+                stats.nonnull += plan.nonnull;
+                stats.leaf += Number(plan.leaf);
                 Object.assign(result, { status: 'compiled', accesses: plan.reads, slotWrites: plan.writes });
             } catch (e) {
                 result.reason = e.message;
@@ -129,7 +137,7 @@ function compile(src, { enabled = true, storage = 'auto', typed = true } = {}) {
             numeric;
         if (!numericFallback) {
             try {
-                const columns = new NumericColumns(layout);
+                const columns = new NumericColumns(layout, ir, ranges, stats);
                 const candidate = columns.lower(legacy);
                 parseJS(candidate);
                 code = candidate;
@@ -143,6 +151,8 @@ function compile(src, { enabled = true, storage = 'auto', typed = true } = {}) {
             report: {
                 status: 'compiled',
                 mode: 'columns',
+                ir: ir.summary(),
+                stats,
                 numeric,
                 numericFallback,
                 entity: layout.entity.id.name,
@@ -156,4 +166,4 @@ function compile(src, { enabled = true, storage = 'auto', typed = true } = {}) {
         return original(e.message);
     }
 }
-module.exports = { compile, parseJS, walk, apply };
+module.exports = { ProgramIR, compile, parseJS, walk, apply };

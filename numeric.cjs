@@ -1,4 +1,5 @@
 'use strict';
+const { bounds, fits, intervals } = require('./ranges.cjs');
 const { parseJS, walk, apply } = require('./ast.cjs');
 
 // Input is the compiler's lowered program. $bc is reserved, so every indexed
@@ -8,59 +9,6 @@ function column(node) {
     const base = node.object;
     if (base.type === 'Identifier' && base.name.startsWith('$bcCol_')) return base.name.slice(7);
     if (base.object?.property?.name === '$bcData') return base.property.name;
-}
-
-class Evidence {
-    values = [];
-    unknown = 0;
-    rounded = false;
-    double = false;
-    updates = new Set();
-    reason = '';
-    observe(n) {
-        if (n.type === 'ConditionalExpression') {
-            this.observe(n.consequent);
-            this.observe(n.alternate);
-        } else if (n.type === 'AssignmentExpression' && n.operator === '=') this.observe(n.right);
-        else if (n.type === 'Literal') {
-            if (typeof n.value === 'number') this.values.push(n.value);
-            else this.reason = 'non-number literal';
-        } else if (n.type === 'UnaryExpression' && n.operator === '-' && typeof n.argument.value === 'number')
-            this.values.push(-n.argument.value);
-        else if (
-            n.type === 'CallExpression' &&
-            n.callee.object?.name === 'Math' &&
-            !n.callee.computed &&
-            n.callee.property.name === 'fround'
-        )
-            this.rounded = true;
-        else if (n.type === 'BinaryExpression' && ['|', '&', '^', '<<', '>>'].includes(n.operator))
-            this.values.push(-2147483648, 2147483647);
-        else if (n.type === 'BinaryExpression' && ['+', '-', '*', '/', '**'].includes(n.operator)) this.double = true;
-        else if (
-            [
-                'ObjectExpression',
-                'ArrayExpression',
-                'FunctionExpression',
-                'ArrowFunctionExpression',
-                'TemplateLiteral',
-            ].includes(n.type)
-        )
-            this.reason = 'non-number expression';
-        else this.unknown++;
-    }
-    decide() {
-        const all = this.values;
-        if (this.reason) return { type: 'Array', reason: this.reason };
-        let type;
-        if (this.double || all.some((v) => !Object.is(Math.fround(v), v) && !Object.is(v | 0, v)))
-            type = 'Float64Array';
-        else if (this.rounded || all.some((v) => !Object.is(v | 0, v)))
-            type = all.every((v) => Object.is(Math.fround(v), v)) ? 'Float32Array' : 'Float64Array';
-        else if (all.every((v) => v >= 0 && v <= 255) && (!this.unknown || all.some((v) => v > 0))) type = 'Uint8Array';
-        else type = 'Int32Array';
-        return { type, unknownWrites: this.unknown, rounded: this.rounded, guard: 'lossless or Array' };
-    }
 }
 
 const invalid = {
@@ -86,11 +34,12 @@ function exact(expr, type) {
 }
 
 class NumericColumns {
-    constructor(layout) {
+    constructor(layout, ir, ranges, stats) {
         this.layout = layout;
-        this.evidence = new Map([...layout.fields.keys()].map((k) => [k, new Evidence()]));
-        for (const item of layout.entity.body.body)
-            if (item.type === 'PropertyDefinition') this.evidence.get(item.key.name).observe(item.value);
+        this.ranges = ranges;
+        this.stats = stats;
+        this.evidence = new Map([...ir.fields].map(([k, f]) => [k, f.evidence]));
+        this.report = Object.fromEntries([...ir.fields].map(([k, f]) => [k, f.storage]));
     }
     analyze(src) {
         const owner = parseJS(src).body.find((n) => n.id?.name === this.layout.owner.id.name);
@@ -98,31 +47,6 @@ class NumericColumns {
             (m) =>
                 m.type === 'MethodDefinition' && (!m.key.name?.startsWith('$bc') || m.key.name.startsWith('$bcCall_')),
         );
-        for (const method of methods)
-            walk(method.value.body, (n, p) => {
-                const e = this.evidence.get(column(n));
-                if (!e) return;
-                if (p.type === 'AssignmentExpression' && p.left === n) {
-                    if (p.operator === '=') e.observe(p.right);
-                    else if (['&&=', '||=', '??='].includes(p.operator)) e.reason = 'short-circuit assignment';
-                    else if (['&=', '|=', '^=', '<<=', '>>='].includes(p.operator))
-                        e.values.push(-2147483648, 2147483647);
-                    else e.double = true;
-                } else if (p.type === 'UpdateExpression')
-                    e.updates.add((p.prefix ? 'pre' : 'post') + (p.operator === '++' ? 'Inc' : 'Dec'));
-                else if (
-                    [
-                        'Property',
-                        'RestElement',
-                        'ArrayPattern',
-                        'AssignmentPattern',
-                        'ForOfStatement',
-                        'ForInStatement',
-                    ].includes(p.type)
-                )
-                    e.reason = 'possible indirect assignment';
-            });
-        this.report = Object.fromEntries([...this.evidence].map(([k, e]) => [k, e.decide()]));
         this.typed = new Set(Object.keys(this.report).filter((k) => this.report[k].type !== 'Array'));
         return { owner, methods };
     }
@@ -132,7 +56,7 @@ class NumericColumns {
         const { owner, methods } = this.analyze(src);
         if (!this.typed.size) return src;
         const text = (n) => src.slice(n.start, n.end);
-        let temps;
+        let temps, facts, guarded;
         const render = (root) => {
             const patches = [];
             const replace = (n, v) => patches.push([n.start - root.start, n.end - root.start, v]);
@@ -151,6 +75,14 @@ class NumericColumns {
                 const key = column(lhs);
                 if (this.typed.has(key)) {
                     const row = text(lhs.property);
+                    const dst = 'this.#$bcData.' + key + '[' + row + ']';
+                    if (this.ranges && guarded.has(n) && this.report[key].type === 'Uint8Array') {
+                        // The truthy byte is in [1,255]. A widened JS array already
+                        // provides ordinary decrement semantics.
+                        replace(n, n.prefix ? '--' + dst : dst + '--');
+                        this.stats.range++;
+                        return false;
+                    }
                     if (n.type === 'AssignmentExpression') {
                         if (n.operator !== '=') {
                             // Capture the reference and old value before the RHS, which can
@@ -180,7 +112,24 @@ class NumericColumns {
                             );
                             return false;
                         }
-                        const known = exact(n.right, this.report[key].type);
+                        const type = this.report[key].type;
+                        const trusted = exact(n.right, type);
+                        const proved = this.ranges && fits(facts.get(n.right) ?? bounds(n.right), type);
+                        const known = trusted || proved;
+                        if (proved && !trusted) this.stats.range++;
+                        // Only skip the delayed setter if the RHS cannot replace
+                        // the backing buffer or invoke user code.
+                        if (
+                            this.ranges &&
+                            known &&
+                            (n.right.type === 'Literal' ||
+                                facts.has(n.right) ||
+                                (n.right.type === 'UnaryExpression' && n.right.argument.type === 'Literal'))
+                        ) {
+                            this.stats.direct++;
+                            replace(n, '(' + dst + '=(' + render(n.right) + '))');
+                            return false;
+                        }
                         replace(
                             n,
                             'this.#$bcPut_' +
@@ -223,6 +172,22 @@ class NumericColumns {
         const edits = methods.map((m) => {
             temps = [];
             const body = m.value.body;
+            facts = this.ranges ? intervals(body, walk) : new Map();
+            guarded = new Set();
+            if (this.ranges)
+                walk(body, (n) => {
+                    const change = n.consequent?.expression;
+                    if (
+                        n.type !== 'IfStatement' ||
+                        change?.operator !== '--' ||
+                        !column(n.test) ||
+                        text(n.test) !== text(change.argument)
+                    )
+                        return;
+                    const idx = n.test.property;
+                    if (idx.type === 'Identifier' || (idx.operator === '||' && idx.left.type === 'Identifier'))
+                        guarded.add(change);
+                });
             const output = render(body);
             return [body.start, body.end, temps.length ? '{let ' + temps.join(',') + ';' + output.slice(1) : output];
         });

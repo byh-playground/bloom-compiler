@@ -1,13 +1,16 @@
 {
     "name": "bloom-compiler",
-    "version": "0.3.0",
+    "version": "0.4.0",
     "private": true,
     "main": "compiler.cjs",
     "scripts": {
         "build": "node build.cjs && cd lab && node build.cjs && node demo.cjs",
+        "build:both": "node build.cjs --both",
+        "verify:both": "node lab/backends.cjs --large",
+        "bench:both": "node --expose-gc lab/backends.cjs --bench",
         "pretest": "npm run build",
         "verify:large": "npm run build && cd lab && node verify.cjs --large",
-        "test": "cd lab && node numeric.cjs && node contracts.cjs && node plain-compiler.cjs && node verify.cjs && node fallback.cjs && node smoke.cjs",
+        "test": "cd lab && node ir.cjs && node numeric.cjs && node contracts.cjs && node plain-compiler.cjs && node verify.cjs && node fallback.cjs && node smoke.cjs",
         "check": "prettier --check . && eslint . && npm test",
         "paired": "cd lab && node --expose-gc paired.cjs",
         "memory": "cd lab && node memory.cjs",
