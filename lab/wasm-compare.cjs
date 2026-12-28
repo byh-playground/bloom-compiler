@@ -7,27 +7,35 @@ const assert = require('node:assert/strict'),
 const { example, options } = require('./slime.cjs'),
     input = require('./replay.cjs');
 if (!process.env.BLOOM_BASELINE) throw Error('Set BLOOM_BASELINE to a baseline checkout');
-const builders = [require(path.resolve(process.env.BLOOM_BASELINE, 'wasm/build.cjs')), require('../wasm/build.cjs')];
+// With a third checkout compare three WASM revisions in the same process.
+const reference = process.env.BLOOM_REFERENCE;
+const builders = [
+    ...(reference ? [require(path.resolve(reference, 'wasm/build.cjs'))] : []),
+    require(path.resolve(process.env.BLOOM_BASELINE, 'wasm/build.cjs')),
+    require('../wasm/build.cjs'),
+];
 async function compare(dir, name, source, opts, n, width) {
     const make = [];
     for (const [i, b] of builders.entries()) {
         const compiled = b.build(source, path.join(dir, name + i), opts);
         const create = (await import(pathToFileURL(compiled.adapter)))['create' + name];
-        if (i === 0) make.push(() => create(null, n));
+        if (i === 0 && !reference) make.push(() => create(null, n));
         make.push(() => create(compiled.module, n));
     }
     const battle = name === 'Battle';
     const times = make.map(() => []);
-    for (let round = 0; round < 3; round++) {
+    const paired = [];
+    for (let round = 0; round < (reference ? 7 : 3); round++) {
+        const startIndex = times[0].length;
         const games = make.map((f) => f());
-        assert(games[1].columns && games[2].columns);
+        assert((!reference || games[0].columns) && games[1].columns && games[2].columns);
         const out = games.map((g) => new Float32Array(width * (battle ? g.cap : n)));
         const sizes = [];
         for (let t = 0; t < 320; t++) {
             const x = 400 + 300 * Math.sin(t * 0.05),
                 y = 300 + 230 * Math.cos(t * 0.09);
             for (let j = 0; j < 3; j++) {
-                const i = (j + t + round) % 3,
+                const i = ((reference && round % 2 ? 2 - j : j) + t + round) % 3,
                     g = games[i],
                     start = performance.now();
                 if (battle) {
@@ -51,10 +59,14 @@ async function compare(dir, name, source, opts, n, width) {
                     assert.equal(games[i][key], games[0][key], key);
             }
         }
+        if (reference) paired.push(times.map((a) => a.slice(startIndex).sort((x, y) => x - y)[144]));
     }
+    if (reference) console.log('Round medians', paired);
     console.log(
         name,
-        'original JS, baseline WASM, candidate WASM (p50 / p95 ms)',
+        reference
+            ? 'reference, baseline, candidate WASM (p50 / p95 ms)'
+            : 'original JS, baseline WASM, candidate WASM (p50 / p95 ms)',
         times.map((a) => {
             a.sort((x, y) => x - y);
             return [0.5, 0.95].map((q) => a[Math.ceil(q * a.length) - 1].toFixed(3));
