@@ -2,7 +2,7 @@ const fs = require('node:fs'),
     path = require('node:path'),
     { execFileSync } = require('node:child_process');
 const { StaticIR, batchFactory, javascriptBatches } = require('./static.cjs');
-const { factory } = require('./host.cjs');
+const { factory, rowCopier } = require('./host.cjs');
 const { ProgramIR } = require('../ir.cjs');
 const { WasmBackend } = require('./emit.cjs');
 function build(input, dir, options = {}, name = 'game') {
@@ -42,6 +42,7 @@ function build(input, dir, options = {}, name = 'game') {
     );
     const binary = fs.readFileSync(file);
     const module = new WebAssembly.Module(binary);
+    manifest.plan = require('./cost.cjs').costPlan(ir, manifest, binary);
     fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(manifest, null, 2));
     // Expose the initial worker slots only in the generated adapter.
     const js = ir.constants
@@ -49,25 +50,30 @@ function build(input, dir, options = {}, name = 'game') {
         : source.slice(0, insertion) + ' readSlots(){return this.#' + manifest.store + ';} ' + source.slice(insertion);
     fs.writeFileSync(
         adapter,
-        ir.constants
+        (ir.constants
             ? javascriptBatches(manifest) +
-                  '\nexport const create' +
-                  manifest.owner +
-                  '=(' +
-                  batchFactory.toString() +
-                  ')(' +
-                  JSON.stringify(manifest) +
-                  ');'
+              '\nexport const create' +
+              manifest.owner +
+              '=(' +
+              batchFactory.toString() +
+              ')(' +
+              JSON.stringify(manifest) +
+              ');'
             : js +
-                  '\nexport const create' +
-                  manifest.owner +
-                  '=(' +
-                  factory.toString() +
-                  ')(' +
-                  manifest.owner +
-                  ',' +
-                  JSON.stringify(manifest) +
-                  ');\n',
+              '\nexport const create' +
+              manifest.owner +
+              '=(' +
+              factory.toString() +
+              ')(' +
+              manifest.owner +
+              ',' +
+              JSON.stringify(manifest) +
+              ',' +
+              rowCopier(manifest.schema) +
+              ');\n') +
+            '\nexport const executionPlan=' +
+            JSON.stringify(manifest.plan) +
+            ';\n',
     );
     return { module, manifest, adapter, ir };
 }

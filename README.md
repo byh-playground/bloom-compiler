@@ -4,7 +4,7 @@
 
 [슬라임 원본](examples/slime.js) · [컴파일러](compiler.cjs) · [지원 범위와 재현 방법](docs/handoff.md)
 
-[공통 IR과 검증](docs/handoff.md) · [WASM 최적화별 성능 비교](docs/passes.md) · [Rust 및 WASM 설정](wasm/README.md)
+[기기별 선택과 첫 실행 실측](docs/startup.md) · [공통 IR과 검증](docs/handoff.md) · [WASM 최적화별 성능 비교](docs/passes.md) · [Rust 및 WASM 설정](wasm/README.md)
 
 ## 바로 실행하기
 

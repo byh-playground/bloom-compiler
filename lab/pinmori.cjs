@@ -31,7 +31,7 @@ async function main() {
         className: 'ActorMotion',
         kernels,
     });
-    const { createActorMotion, createJS } = await import(pathToFileURL(adapter));
+    const { createActorMotion, createJS, executionPlan } = await import(pathToFileURL(adapter));
     const size = 100000,
         wasm = createActorMotion(module, size, 6);
     const array = () => new Float64Array(size);
@@ -63,13 +63,23 @@ async function main() {
     reference();
     const start = performance.now();
     const batches = createJS(js);
-    const { api, report } = require('../wasm/select.cjs').selectBatches(batches, wasm, {
+    const fixtures = {
         jumpHeight: { inputs: [distances], length: size },
         launchSpeed: { inputs: [a[0]], length: size },
         vertical: { inputs: [a[0], a[1], durations], length: size },
         airFactor: { inputs: [durations], length: size },
-    });
-    console.log('calibration ms', performance.now() - start, report);
+    };
+    const { selectBatches } = require('../wasm/select.cjs');
+    const full = selectBatches(batches, wasm, fixtures);
+    const cold = performance.now();
+    const measured = selectBatches(batches, wasm, fixtures, { plan: executionPlan });
+    const hit = performance.now();
+    const { api, report } = selectBatches(batches, wasm, fixtures, { plan: executionPlan });
+    console.log('full/cold/cache ms', cold - start, hit - cold, performance.now() - hit, report);
+    for (const key of kernels) {
+        assert(full.report[key].match && measured.report[key].match);
+        assert.equal(report[key].source, 'cache');
+    }
     for (const r of Object.values(report)) assert(r.match);
     function run(engine, rows) {
         engine.jumpHeight(rows[0], distances);

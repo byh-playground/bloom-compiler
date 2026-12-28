@@ -11,8 +11,10 @@ function choose(js, wasm, match, margin) {
 function compare(a, b) {
     if (ArrayBuffer.isView(a) && ArrayBuffer.isView(b)) {
         if (a.constructor !== b.constructor || a.byteLength !== b.byteLength) return false;
-        const x = new Uint8Array(a.buffer, a.byteOffset, a.byteLength),
-            y = new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
+        const View = ((a.byteOffset | b.byteOffset | a.byteLength) & 3) === 0 ? Uint32Array : Uint8Array;
+        const length = a.byteLength / View.BYTES_PER_ELEMENT;
+        const x = new View(a.buffer, a.byteOffset, length),
+            y = new View(b.buffer, b.byteOffset, length);
         for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false;
         return true;
     }
@@ -31,7 +33,7 @@ function options({ warmup = 10, samples = 21, margin = 0.05, now = () => perform
     return { warmup, samples, margin, now };
 }
 // Methods here are independent pure batches. Bind once; no branch in the hot path.
-function selectBatches(js, wasm, fixtures, config) {
+function measureBatches(js, wasm, fixtures, config) {
     const { warmup, samples, margin, now } = options(config);
     const api = {},
         report = {};
@@ -65,7 +67,7 @@ function selectBatches(js, wasm, fixtures, config) {
 }
 // Stateful methods form one consistency group. Profile each boundary on fresh
 // replicas and choose a factory for the next world, never migrate a live world.
-function selectWorld(factories, replay, config) {
+function measureWorld(factories, replay, config) {
     const { warmup, samples, margin, now } = options(config);
     const worlds = [factories.js()];
     try {
@@ -112,5 +114,54 @@ function selectWorld(factories, replay, config) {
         methods: Object.fromEntries([...methods].map(([k, a]) => [k, choose(...a, match, margin)])),
     };
     return { report, create: factories[report.backend] };
+}
+
+const { session } = require('./device.cjs');
+function selectWorld(factories, replay, config = {}) {
+    if (!config.plan) return measureWorld(factories, replay, config);
+    options(config);
+    const cache = session(config, null, config.size, null);
+    let report = cache.hit;
+    if (!report) {
+        const result = measureWorld(factories, replay, cache.config);
+        report = { ...result.report, prediction: cache.prediction, source: 'measurement' };
+        cache.commit(report);
+    }
+    function create() {
+        if (report.backend === 'wasm') {
+            try {
+                return factories.wasm();
+            } catch (e) {
+                cache.clear();
+                report.backend = 'js';
+                report.error = e.message;
+                report.match = false;
+            }
+        }
+        return factories.js();
+    }
+    return { report, create };
+}
+function selectBatches(js, wasm, fixtures, config = {}) {
+    if (!config.plan) return measureBatches(js, wasm, fixtures, config);
+    options(config);
+    const api = {},
+        report = {};
+    for (const [key, fixture] of Object.entries(fixtures)) {
+        const shape = fixture.inputs.map((v) =>
+            typeof v === 'number' ? 'scalar' : wasm?.buffers?.includes(v) ? 'resident' : v?.constructor?.name,
+        );
+        const cache = session(config, key, fixture.length, shape);
+        let result = cache.hit;
+        if (!result || (result.backend === 'wasm' && typeof wasm?.[key] !== 'function')) {
+            const measured = measureBatches(js, wasm, { [key]: fixture }, cache.config);
+            result = { ...measured.report[key], source: 'measurement', prediction: cache.prediction };
+            cache.commit(result);
+        }
+        const target = result.backend === 'wasm' ? wasm : js;
+        api[key] = target[key].bind(target);
+        report[key] = result;
+    }
+    return { api, report };
 }
 module.exports = { selectBatches, selectWorld };

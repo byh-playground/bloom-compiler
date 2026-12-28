@@ -39,12 +39,16 @@ async function main(dir) {
     const engines = { js: (n) => runner(new JS(n, 0, [0, 0, 0], 0)) };
     if (process.env.BLOOM_REFERENCE)
         engines.dedicated = await load(path.resolve(process.env.BLOOM_REFERENCE, 'dist/wasm/slime'));
+    let plan;
+    if (process.env.BLOOM_PREVIOUS)
+        engines.previous = await load(path.resolve(process.env.BLOOM_PREVIOUS, 'dist/wasm/slime'));
     for (const [name, precision, lifetime] of [
         ['base', false, false],
         ['precision', true, false],
         ['lifetime', false, true],
         ['both', true, true],
     ]) {
+        if (process.argv.includes('--focus') && name !== 'both') continue;
         const dest = path.join(dir, name);
         const { manifest } = build(ir, dest, {
             ...options,
@@ -54,6 +58,7 @@ async function main(dir) {
         });
         assert.equal(manifest.passes.precision, precision);
         assert.equal(manifest.passes.lifetime, lifetime);
+        if (name === 'both') plan = manifest.plan;
         engines[name] = await load(path.join(dest, 'game'));
     }
     const bench = process.argv.includes('--bench');
@@ -76,7 +81,7 @@ async function main(dir) {
                 Int32Array.from(b.free),
             ];
         },
-        { warmup: 12, samples: 23 },
+        { plan, size: n * 2 },
     );
     assert(selection.report.match);
     console.log('selection ms', performance.now() - begin, JSON.stringify(selection.report));

@@ -48,6 +48,12 @@ async function main() {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bloom-wasm-'));
     try {
         const base = await verify(example, path.join(dir, 'base'), 500, 320);
+        await verify(
+            example.replace('c = this.#unit(i).cellId,', 'c = i ? this.#unit(i).cellId : 0,'),
+            path.join(dir, 'edge'),
+            100,
+            40,
+        );
         await verify(example.replace('class Unit {', 'class Unit { extra=0.1;'), path.join(dir, 'wide'), 100, 30);
         const changed = example.replace('2.35', '3.1').replace('>= 20', '>= 25');
         assert.notDeepEqual(await verify(changed, path.join(dir, 'tuned'), 500, 320), base);
