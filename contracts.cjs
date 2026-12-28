@@ -130,6 +130,7 @@ function collect(tags, owner, entity, roots) {
             return;
         }
         const alloc = init.callee?.property?.name === 'fill' ? init.callee.object : init;
+        if (alloc.type === 'NewExpression' && alloc.callee.name === 'Array') (result.independent ??= []).push(...names);
         const length = alloc.type === 'NewExpression' && alloc.callee.name === 'Array' ? alloc.arguments[0] : null;
         const base = length?.object;
         const parent =
@@ -211,6 +212,7 @@ function collect(tags, owner, entity, roots) {
                         l.property.name === k.name,
                     'array keys',
                 );
+                (result.keyLoops ??= []).push(n.start);
                 storage(
                     n.right.elements.map((v) => {
                         expect(typeof v?.value === 'string', 'array key');
@@ -270,7 +272,6 @@ function resolve(ir) {
             'conflicting typed view ' + view.name,
         );
     }
-    const indexArrays = !!c.arrays?.every((k) => c.arrayTypes[k] === 'i32');
     const outputs = Object.create(null),
         outputLimits = Object.create(null);
     for (const m of ir.scope.roots)
@@ -279,6 +280,6 @@ function resolve(ir) {
             outputs[m.key.name] = count;
             outputLimits[m.key.name] = limit;
         }
-    return { ...c, indexArrays, outputs, outputLimits };
+    return { ...c, outputs, outputLimits };
 }
 module.exports = { collect, resolve, flags };

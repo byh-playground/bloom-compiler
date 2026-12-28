@@ -31,15 +31,14 @@ function factory(Owner, manifest, copyRows, bindMemory) {
             )
         )
             return initial;
-        const layout = abi.views ? bindMemory(initial, abi.arrays, declared.arrayTypes) : null;
-        if (abi.views && !layout) return initial;
+        const layout = abi.spans.length ? bindMemory(initial, abi.spans, declared.arrayTypes, abi.formats) : null;
+        if (abi.spans.length && !layout) return initial;
         if (
-            (!abi.views &&
-                abi.arrays.some(
-                    (k) =>
-                        (!Array.isArray(initial[k]) && !(initial[k] instanceof types[manifest.passes.gridType])) ||
-                        !dense(initial[k], declared.arrayTypes[k] === 'i32'),
-                )) ||
+            abi.dense.some(
+                (k) =>
+                    (!Array.isArray(initial[k]) && !(initial[k] instanceof types[manifest.passes.gridType])) ||
+                    !dense(initial[k], declared.arrayTypes[k] === 'i32'),
+            ) ||
             abi.stacks.some((k) => !Array.isArray(initial[k]) || initial[k].length > cap || !dense(initial[k], true))
         )
             return initial;
@@ -47,12 +46,16 @@ function factory(Owner, manifest, copyRows, bindMemory) {
             independent = [];
         for (const name of [...abi.stacks, ...abi.arrays]) {
             const a = initial[name];
-            if (seen.has(a) && (!abi.views || Array.isArray(a))) return initial;
+            if (seen.has(a) && (!layout || Array.isArray(a) || abi.dense.includes(name))) return initial;
             seen.add(a);
             // Opaque inputs on the explicit i32 path have no view descriptors.
-            if (!layout && ArrayBuffer.isView(a)) {
+            if (abi.dense.includes(name) && ArrayBuffer.isView(a)) {
                 if (
                     a.constructor !== types[manifest.passes.gridType] ||
+                    !(a.buffer instanceof ArrayBuffer) ||
+                    a.buffer.resizable ||
+                    a.buffer.detached ||
+                    abi.spans.some((k) => initial[k].buffer === a.buffer) ||
                     independent.some(
                         (b) =>
                             a.buffer === b.buffer &&
@@ -68,13 +71,12 @@ function factory(Owner, manifest, copyRows, bindMemory) {
         const width = Math.max(0, ...abi.exports.map((s) => s.output || 0));
         if (width * cap > 2147483647) return initial;
         const w = m.init(cap, width, abi.stacks.length);
-        const ptrs = layout
-            ? layout.regions.map((r) => m.add_array(w, r.bytes))
-            : abi.arrays.map((k) => m.add_array(w, initial[k].length));
+        const densePtrs = abi.dense.map((k) => m.add_array(w, initial[k].length));
+        const ptrs = layout?.regions.map((r) => m.allocate_bytes(w, r.bytes));
         if (layout) {
             for (const v of layout.views) {
                 const offset = v.offset - layout.regions[v.storage].start;
-                m.bind_view(w, v.storage, offset, v.length, v.kind, v.identity);
+                m.bind_span(w, v.storage, offset, v.length, v.identity);
             }
         }
         const memory = m.memory.buffer;
@@ -100,14 +102,14 @@ function factory(Owner, manifest, copyRows, bindMemory) {
                     return;
                 }
                 const ptr = ptrs[v.storage] + v.offset - layout.regions[v.storage].start;
-                const dst = (world[v.name] = new globalThis[v.type](memory, ptr, v.length));
+                const dst = (world[v.name] = new globalThis[abi.formats[v.name]](memory, ptr, v.length));
                 if (v.plain) dst.set(initial[v.name]);
             });
-        } else
-            abi.arrays.forEach((k, i) => {
-                world[k] = new types[manifest.passes.gridType](memory, ptrs[i], initial[k].length);
-                world[k].set(initial[k]);
-            });
+        }
+        abi.dense.forEach((k, i) => {
+            world[k] = new types[manifest.passes.gridType](memory, densePtrs[i], initial[k].length);
+            world[k].set(initial[k]);
+        });
         abi.stacks.forEach((k, i) => {
             for (const v of initial[k]) m.push(w, i, v);
             Object.defineProperty(world, k, {
@@ -145,7 +147,7 @@ function factory(Owner, manifest, copyRows, bindMemory) {
                           return v;
                       });
                       const result = fn(w, ...input);
-                      if (layout && Number.isNaN(result) && m.is_missing(w)) return undefined;
+                      if (abi.missing && Number.isNaN(result) && m.is_missing(w)) return undefined;
                       return s.result === 'bool' ? Boolean(result) : result;
                   };
         }

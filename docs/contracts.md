@@ -1,4 +1,4 @@
-# v0.11 WASM 계약 주석
+# v0.12 WASM 계약 주석
 
 [슬라임](../examples/slime.js)과 [Orbit](../examples/orbit.js)의 빌드 호출은 같습니다.
 
@@ -45,7 +45,7 @@ class Board {
 
 위 코드는 생성자 부분만 보여 줍니다. 실제 변환에는 풀과 진입점 주석이 필요합니다. [실행 가능한 혼용 테스트](../lab/mixed-views.cjs)에서 같은 버퍼를 쓰는 뷰와 JS 원본을 비교합니다.
 
-- i32 일반 배열만 선언한 경우 기존 정수 전용 경로를 유지합니다. 혼용할 때는 `manifest.passes.gridType`이 `views`가 됩니다. `ir.summary().contracts.arrayTypes`가 선언 타입을, `ir.bindMemory(world)`가 실제 메모리 배치를 보여 줍니다.
+- i32 일반 배열만 선언한 경우 기존 정수 전용 경로를 유지합니다. 혼용 시에도 정수 전용 배열은 독립적으로 최적화합니다. [정적 배열 접근](static-arrays.md)의 `manifest.abi.formats`에서 배열별 타입을 확인할 수 있습니다. `ir.summary().contracts.arrayTypes`가 선언 타입을, `ir.bindMemory(world)`가 실제 메모리 배치를 보여 줍니다.
 - i32 배열은 원소당 4바이트, f64는 8바이트입니다. 명시 타입과 감지한 뷰 타입이 충돌하면 빌드를 거절합니다. 인수로 들어와 실행 시에만 확인할 수 있는 타입 불일치는 JS로 돌아갑니다. 일반 배열과 스택은 독립적으로 지정하세요. 공유 메모리는 고정 길이 TypedArray로 표현합니다.
 - 이전 `className`, `kernels`, `entryPoints`는 삭제하고 원하는 메서드에만 `@bloom optimize`를 붙입니다. 배열·상태·출력·입력 등 게임별 설정은 위 표의 주석으로 옮깁니다. 주석이 없는 입력에서도 폐기된 옵션을 전달하면 오류가 발생합니다.
 - WASM의 세 번째 빌드 인수에는 공통 패스 스위치 `precision`, `lifetime`, `windows`, `indexFlow`만 불리언으로 전달할 수 있습니다.
@@ -73,6 +73,8 @@ v0.10 `29f20ef`과 같은 게임 소스를 사용했습니다. Node 24.24.0, Rus
 **혼용 비용**은 같은 프로세스에서 6개 경로를 교대로 실행한 별도 실험으로 측정했습니다. 파일은 그대로 두고 메모리에서 tech의 주석만 f64로 바꾼 사본을 추가했습니다. 나머지 7개 배열은 i32입니다. 960틱 모두 일치했고 원본 슬라임의 v0.11 WASM은 4.607/7.677ms, 혼용 WASM은 10.923/18.691ms였습니다. 혼용 시 전체 배열에 뷰 접근을 사용하고 정수 배열 전용 최적화를 끄므로 이 입력에서 중앙값이 2.37배 걸렸습니다. 이 수치를 다른 게임이나 브라우저의 프레임 시간으로 일반화할 수 없습니다.
 
 ```sh
+git worktree add --detach ../v11 83ee242
+cd ../v11
 git worktree add --detach ../v10 29f20ef
 npm ci --ignore-scripts --prefix ../v10
 npm ci --ignore-scripts

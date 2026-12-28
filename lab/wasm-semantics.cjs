@@ -216,5 +216,6 @@ module.exports = async function audit(dir) {
     assert.equal(side.windows, 0);
     await require('./array-memory.cjs')(path.join(dir, 'memory'), src);
     await require('./mixed-views.cjs')(path.join(dir, 'mixed'), src);
+    await require('./static-arrays.cjs')(path.join(dir, 'static-arrays'), src);
     console.log('10 WASM regressions and index, view and numeric edge cases passed');
 };

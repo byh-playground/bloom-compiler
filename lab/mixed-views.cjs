@@ -32,7 +32,7 @@ module.exports = async function mixed(dir, base) {
     const ir = new ProgramIR(source),
         js = compile(ir),
         result = build(ir, dir);
-    assert.equal(result.manifest.passes.gridType, 'views');
+    assert.equal(result.manifest.passes.storage, 'static');
     assert.deepEqual(result.manifest.ir, js.report.ir);
     const { createField } = await import(pathToFileURL(result.adapter));
     const Owner = Function(js.code + ';return Field')();
