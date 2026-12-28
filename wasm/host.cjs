@@ -27,18 +27,18 @@ function factory(Owner, manifest, copyRows, bindMemory) {
             declared?.arrays?.some(
                 (k) =>
                     !Array.isArray(initial[k]) &&
-                    !(initial[k] instanceof (declared.indexArrays ? Int32Array : Float64Array)),
+                    !(initial[k] instanceof (declared.arrayTypes[k] === 'i32' ? Int32Array : Float64Array)),
             )
         )
             return initial;
-        const layout = abi.views ? bindMemory(initial, abi.arrays) : null;
+        const layout = abi.views ? bindMemory(initial, abi.arrays, declared.arrayTypes) : null;
         if (abi.views && !layout) return initial;
         if (
             (!abi.views &&
                 abi.arrays.some(
                     (k) =>
                         (!Array.isArray(initial[k]) && !(initial[k] instanceof types[manifest.passes.gridType])) ||
-                        !dense(initial[k], manifest.passes.gridType === 'i32'),
+                        !dense(initial[k], declared.arrayTypes[k] === 'i32'),
                 )) ||
             abi.stacks.some((k) => !Array.isArray(initial[k]) || initial[k].length > cap || !dense(initial[k], true))
         )

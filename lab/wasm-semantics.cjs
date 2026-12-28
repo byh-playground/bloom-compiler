@@ -91,10 +91,7 @@ module.exports = async function audit(dir) {
     const k =
         'export class K{/** @bloom optimize */ static lo(x,y){return Math.min(x,y)} /** @bloom optimize */ static hi(x,y){return Math.max(x,y)} /** @bloom optimize */ static small(x){return Math.min(0,x)} /** @bloom optimize */ static clamp(x){return Math.max(0,Math.sqrt(x))} /** @bloom optimize */ static toInt(x){return x|0} /** @bloom optimize */ static plus(x,b=1){return x+b}}';
 
-    const b = build(k, path.join(dir, 'batch'), {
-            className: 'K',
-            kernels: ['lo', 'hi', 'small', 'clamp', 'toInt', 'plus'],
-        }),
+    const b = build(k, path.join(dir, 'batch')),
         { createK, createJS } = await import(pathToFileURL(b.adapter));
     const js = createJS(Function(k.replace('export ', '') + ';return K')()),
         w = createK(b.module, 4, 2);
@@ -218,5 +215,6 @@ module.exports = async function audit(dir) {
     const side = await run('side', rectangle.replace('cursor>=0', 'total++<100 && cursor>=0'), opts, probe);
     assert.equal(side.windows, 0);
     await require('./array-memory.cjs')(path.join(dir, 'memory'), src);
+    await require('./mixed-views.cjs')(path.join(dir, 'mixed'), src);
     console.log('10 WASM regressions and index, view and numeric edge cases passed');
 };

@@ -21,16 +21,7 @@ function resultType(n, resolve) {
 // external buffers and methods retained in the host.
 function analyze(
     ir,
-    {
-        entryPoints,
-        constructorDefaults = [],
-        arrays = [],
-        stacks = [],
-        host = [],
-        outputs = {},
-        outputLimits = {},
-        integers = [],
-    } = {},
+    { constructorDefaults = [], arrays = [], stacks = [], host = [], outputs = {}, outputLimits = {} } = {},
 ) {
     const entries = [...ir.methods.values()].filter((m) => m.node.kind !== 'constructor');
     for (const name of host) {
@@ -41,7 +32,6 @@ function analyze(
         if (!node) throw Error('Unsupported host method ' + name);
         entries.push({ name, node, entity: false });
     }
-    if (entryPoints?.some((k) => !ir.scope.names.includes(k))) throw Error('Unsupported unmarked entry point');
     const selected = entries.filter((m) => m.entity || !host.includes(m.name));
     const table = new Map(),
         state = new Map(),
@@ -51,8 +41,7 @@ function analyze(
         if (!/^[A-Za-z_][A-Za-z_0-9]*$/.test(name) || Object.hasOwn(Object.prototype, name))
             throw Error('Unsupported name ' + name);
     };
-    for (const key of [...arrays, ...stacks, ...integers, ...host, ...Object.keys(outputs), ...ir.fields.keys()])
-        check(key);
+    for (const key of [...arrays, ...stacks, ...host, ...Object.keys(outputs), ...ir.fields.keys()]) check(key);
     for (const m of selected) {
         const n = m.node;
         check(m.name);
@@ -106,7 +95,7 @@ function analyze(
             const k = v.property.name;
             check(k);
             if (arrays.includes(k) || stacks.includes(k)) return;
-            if (!state.has(k)) state.set(k, integers.includes(k) ? 'i32' : 'f64');
+            if (!state.has(k)) state.set(k, 'f64');
             if (p.left === v) {
                 let value = p.right;
                 while (value?.type === 'AssignmentExpression') value = value.right;
@@ -200,7 +189,7 @@ function analyze(
     const exports = [...table.values()]
         .filter(
             (s) =>
-                (entryPoints ?? ir.scope.names).includes(s.entry.name) &&
+                ir.scope.names.includes(s.entry.name) &&
                 !s.entry.entity &&
                 !s.signature.some((t) => ['grid', 'slot'].includes(t)),
         )
@@ -217,7 +206,7 @@ function analyze(
                 limit: outputLimits[s.entry.name],
             };
         });
-    if ((entryPoints ?? ir.scope.names).some((k) => !exports.some((s) => s.name === k)))
+    if (ir.scope.names.some((k) => !exports.some((s) => s.name === k)))
         throw Error('Unsupported entry point or missing @bloom output f32');
     for (const name of host) {
         const m = entries.find((e) => !e.entity && e.name === name);

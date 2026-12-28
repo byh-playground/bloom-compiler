@@ -15,9 +15,8 @@ assert.equal(abi.state.kills, 'f64');
 const output = abi.exports.find((e) => e.name === 'pack');
 assert.equal(output.output, 6);
 assert.equal(output.limit, 'count');
-assert.throws(() => new WasmBackend({ arrays: [] }).generate(ir), /conflicting/);
+assert.throws(() => new WasmBackend({ arrays: [] }).generate(ir), /Unsupported WASM option/);
 for (const [before, after] of [
-    ['@bloom array i32', '@bloom array f64'],
     ['@bloom defaults [null, 0, [0, 0, 0], 0]', '@bloom defaults [null]'],
     ['@bloom defaults [null, 0, [0, 0, 0], 0]', '@bloom defaults [null,0,[0,1e999],0]'],
     ['/** @bloom output f32 */', ''],
@@ -52,3 +51,33 @@ assert.throws(
         ),
     /conflicting typed view/,
 );
+const { build } = require('../wasm/build.cjs');
+const os = require('node:os'),
+    fs = require('node:fs'),
+    path = require('node:path');
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'removed-'));
+try {
+    for (const key of [
+        'arrays',
+        'arrayTypes',
+        'indexArrays',
+        'host',
+        'outputs',
+        'outputLimits',
+        'stacks',
+        'constructorDefaults',
+        'indexFields',
+        'indexState',
+        'integers',
+        'entryPoints',
+        'kernels',
+        'className',
+    ]) {
+        const options = { [key]: [] };
+        assert.throws(() => new WasmBackend(options), /Unsupported WASM option/);
+        for (const input of [ir, 'class Empty{}', 'class K{/** @bloom optimize */ static f(){return 1}}'])
+            assert.throws(() => build(input, dir, options), /Unsupported WASM option/);
+    }
+} finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+}

@@ -24,7 +24,7 @@ assert.equal(
     new WasmBackend().generate(example.replace('    spawn(t,', '    /** @bloom optimize */ spawn(t,')).schema.kind,
     'f64',
 );
-assert.throws(() => new WasmBackend({ entryPoints: ['spawn'] }).generate(example), /unmarked/);
+assert.throws(() => new WasmBackend({ entryPoints: ['spawn'] }).generate(example), /Unsupported WASM option/);
 let clock = 0;
 const config = { warmup: 1, samples: 5, now: () => clock };
 const call =

@@ -9,7 +9,7 @@ const { compile } = require('../compiler.cjs');
 const root = path.resolve(process.env.BLOOM_BASELINE);
 const original = fs.readFileSync(path.join(root, 'examples/slime.js'), 'utf8');
 const strip = (s) => s.replace(/^ *\/\*\* @bloom [^\n]*? \*\/\n/gm, '');
-assert.equal(strip(example), strip(original));
+assert.equal(example, original);
 const html = 'lab/BLOOM-Slime-Horde-v0.2-ABC.html';
 assert.equal(
     strip(fs.readFileSync(path.join(__dirname, '..', html), 'utf8')),
@@ -21,8 +21,8 @@ const next = compile(example);
 assert.equal(previous.report.mode, 'columns');
 assert.equal(next.report.mode, 'columns');
 assert.equal(strip(next.code), strip(previous.code));
-async function wasm(b, src, dir, config) {
-    const { adapter, module } = b.build(src, dir, config, 'slime');
+async function wasm(b, src, dir) {
+    const { adapter, module } = b.build(src, dir, {}, 'slime');
     const { createBattle } = await import(pathToFileURL(adapter));
     return {
         binary: fs.readFileSync(path.join(dir, 'slime.wasm')),
@@ -38,15 +38,10 @@ function js(src) {
     return (n) => new Battle(n, 0, [0, 0, 0], 0);
 }
 async function run(dir) {
-    const old = await wasm(
-        require(path.join(root, 'wasm/build.cjs')),
-        original,
-        path.join(dir, 'prev'),
-        require(path.join(root, 'lab/slime.cjs')).options,
-    );
+    const old = await wasm(require(path.join(root, 'wasm/build.cjs')), original, path.join(dir, 'prev'));
     const current = await wasm(require('../wasm/build.cjs'), example, path.join(dir, 'now'));
     console.log(
-        'Only annotations added. Stripped JS identical. WASM byte identical:',
+        'Identical game source. Stripped JS identical. WASM byte identical:',
         old.binary.equals(current.binary),
     );
     const engines = {
@@ -56,6 +51,15 @@ async function run(dir) {
         previousWasm: old.make,
         optInWasm: current.make,
     };
+    if (process.argv.includes('--mixed')) {
+        // Exercise the view path separately. The two primary builds still use identical files.
+        const mixed = example.replace('@bloom array i32', '@bloom array f64');
+        assert.equal(strip(mixed), strip(original));
+        const test = await wasm(require('../wasm/build.cjs'), mixed, path.join(dir, 'mixed'));
+        const probe = test.make(10);
+        assert(probe.tech instanceof Float64Array && probe.next instanceof Int32Array);
+        engines.mixedWasm = test.make;
+    }
     const times = Object.keys(engines).map(() => []);
     for (let r = 0; r < 3; r++) {
         global.gc?.();

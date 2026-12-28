@@ -57,13 +57,16 @@ module.exports = async function checkMemory(dir, base) {
         assert.equal(plan.views.length, 14);
         assert.deepEqual(plan.regions.at(-1).spans, [[0, n * 8]]);
         const gap = new Uint8Array(16);
-        const sparse = ir.bindMemory({ a: gap.subarray(1, 3), b: gap.subarray(7, 11) }, ['a', 'b']);
+        const sparse = require('../memory.cjs').bindMemory({ a: gap.subarray(1, 3), b: gap.subarray(7, 11) }, [
+            'a',
+            'b',
+        ]);
         assert.deepEqual(sparse.regions[0].spans, [
             [1, 3],
             [7, 11],
         ]);
-        assert.equal(ir.bindMemory({ a: new DataView(gap.buffer) }, ['a']), null);
-        assert.equal(ir.bindMemory({ a: new Uint8Array(new SharedArrayBuffer(8)) }, ['a']), null);
+        assert.equal(require('../memory.cjs').bindMemory({ a: new DataView(gap.buffer) }, ['a']), null);
+        assert.equal(require('../memory.cjs').bindMemory({ a: new Uint8Array(new SharedArrayBuffer(8)) }, ['a']), null);
         assert.equal(b.manifest.passes.gridType, 'views');
         assert.equal(plan.views.find((v) => v.name === 'tail').offset, 8);
         assert.equal(plan.views.find((v) => v.name === 'bytes').offset, 1);

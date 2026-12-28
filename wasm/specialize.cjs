@@ -4,9 +4,8 @@ const { walk } = require('../ast.cjs');
 
 // Prove a byte invariant by induction over every store to the field. Only an
 // immediate, side-effect-free read of the same row can guard a decrement.
-function byteParam(ir, m, n, options) {
-    if (!options.entryPoints || m.entity || options.entryPoints.includes(m.name) || n.type !== 'Identifier')
-        return false;
+function byteParam(ir, m, n) {
+    if (m.entity || ir.scope.names.includes(m.name) || n.type !== 'Identifier') return false;
     const i = m.node.value.params.findIndex((p) => p.name === n.name);
     if (i < 0) return false;
     let count = 0,
@@ -33,7 +32,7 @@ function byteParam(ir, m, n, options) {
             });
     return count && valid;
 }
-function byteInvariant(field, ir, options) {
+function byteInvariant(field, ir) {
     const byte = (r) => fits(r, 'Uint8Array');
     if (!byte(bounds(field.initial))) return false;
     for (const m of ir.methods.values())
@@ -43,7 +42,7 @@ function byteInvariant(field, ir, options) {
             if (n.operator === '=') {
                 let v = n.right;
                 while (v.type === 'AssignmentExpression' && v.operator === '=') v = v.right;
-                if (!byte(op.range ?? bounds(v)) && !byteParam(ir, m, v, options)) return false;
+                if (!byte(op.range ?? bounds(v)) && !byteParam(ir, m, v)) return false;
             } else if (n.operator === '--') {
                 const stmt = m.parents.get(n),
                     guard = m.parents.get(stmt);
@@ -67,7 +66,7 @@ function specialize(ir, schema, options) {
         counters = new Set();
     if (precision)
         for (const f of ir.fields.values()) {
-            if (schema[f.name] === 'f64' && byteInvariant(f, ir, options)) {
+            if (schema[f.name] === 'f64' && byteInvariant(f, ir)) {
                 schema[f.name] = 'u8';
                 bytes.push(f.name);
             }
