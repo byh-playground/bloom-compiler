@@ -1,5 +1,5 @@
 // Serialized into the generated ES module. Allocate everything before taking views.
-function factory(Owner, manifest, copyRows) {
+function factory(Owner, manifest, copyRows, bindMemory) {
     const types = { f32: Float32Array, f64: Float64Array, u8: Uint8Array, i32: Int32Array };
     const { schema, abi } = manifest;
     return function create(module, ...args) {
@@ -14,14 +14,17 @@ function factory(Owner, manifest, copyRows) {
         const supported = (v, t) =>
             t === 'bool' ? typeof v === 'boolean' : typeof v === 'number' && Object.is(new types[t]([v])[0], v);
         if (!cap || fields.some(([k, t]) => initial[k] !== undefined && !supported(initial[k], t))) return initial;
+        const layout = abi.views ? bindMemory(initial, abi.arrays) : null;
+        if (abi.views && !layout) return initial;
         if (
-            abi.arrays.some(
-                (k) =>
-                    (!Array.isArray(initial[k]) && !(initial[k] instanceof types[manifest.passes.gridType])) ||
-                    !initial[k].every(
-                        (v) => typeof v === 'number' && (manifest.passes.gridType !== 'i32' || Object.is(v | 0, v)),
-                    ),
-            ) ||
+            (!abi.views &&
+                abi.arrays.some(
+                    (k) =>
+                        (!Array.isArray(initial[k]) && !(initial[k] instanceof types[manifest.passes.gridType])) ||
+                        !initial[k].every(
+                            (v) => typeof v === 'number' && (manifest.passes.gridType !== 'i32' || Object.is(v | 0, v)),
+                        ),
+                )) ||
             abi.stacks.some(
                 (k) =>
                     !Array.isArray(initial[k]) ||
@@ -30,32 +33,40 @@ function factory(Owner, manifest, copyRows) {
             )
         )
             return initial;
-        // Independent copies cannot emulate overlapping views, or the rounding
-        // and wraparound of a different typed-array element type.
         const seen = new Set(),
-            views = [];
-        for (const name of [...abi.arrays, ...abi.stacks]) {
-            const v = initial[name];
-            if (seen.has(v)) return initial;
-            seen.add(v);
-            if (!ArrayBuffer.isView(v)) continue;
-            if (v.constructor !== types[manifest.passes.gridType]) return initial;
-            if (
-                views.some(
-                    (a) =>
-                        a.buffer === v.buffer &&
-                        a.byteOffset < v.byteOffset + v.byteLength &&
-                        v.byteOffset < a.byteOffset + a.byteLength,
+            independent = [];
+        for (const name of [...abi.stacks, ...abi.arrays]) {
+            const a = initial[name];
+            if (seen.has(a) && (!abi.views || Array.isArray(a))) return initial;
+            seen.add(a);
+            // Opaque inputs on the explicit i32 path have no view descriptors.
+            if (!layout && ArrayBuffer.isView(a)) {
+                if (
+                    a.constructor !== types[manifest.passes.gridType] ||
+                    independent.some(
+                        (b) =>
+                            a.buffer === b.buffer &&
+                            a.byteOffset < b.byteOffset + b.byteLength &&
+                            b.byteOffset < a.byteOffset + a.byteLength,
+                    )
                 )
-            )
-                return initial;
-            views.push(v);
+                    return initial;
+                independent.push(a);
+            }
         }
         const m = new WebAssembly.Instance(module, { env: Math }).exports;
         const width = Math.max(0, ...abi.exports.map((s) => s.output || 0));
         if (width * cap > 2147483647) return initial;
         const w = m.init(cap, width, abi.stacks.length);
-        const ptrs = abi.arrays.map((k) => m.add_array(w, initial[k].length));
+        const ptrs = layout
+            ? layout.regions.map((r) => m.add_array(w, r.bytes))
+            : abi.arrays.map((k) => m.add_array(w, initial[k].length));
+        if (layout) {
+            for (const v of layout.views) {
+                const offset = v.offset - layout.regions[v.storage].start;
+                m.bind_view(w, v.storage, offset, v.length, v.kind, v.identity);
+            }
+        }
         const memory = m.memory.buffer;
         const world = { columns: {} };
         let index = 0;
@@ -66,10 +77,27 @@ function factory(Owner, manifest, copyRows) {
         world.live = new Uint8Array(memory, m.ptr(w, index++), cap);
         if (!copyRows(slots, world.columns, world.live)) return initial;
         world.out = new Float32Array(memory, m.ptr(w, index), cap * width);
-        abi.arrays.forEach((k, i) => {
-            world[k] = new types[manifest.passes.gridType](memory, ptrs[i], initial[k].length);
-            world[k].set(initial[k]);
-        });
+        if (layout) {
+            layout.regions.forEach((r, i) => {
+                for (const [start, end] of r.spans)
+                    new Uint8Array(memory, ptrs[i] + start - r.start, end - start).set(
+                        new Uint8Array(initial[r.source].buffer, start, end - start),
+                    );
+            });
+            layout.views.forEach((v, i) => {
+                if (i !== v.identity) {
+                    world[v.name] = world[layout.views[v.identity].name];
+                    return;
+                }
+                const ptr = ptrs[v.storage] + v.offset - layout.regions[v.storage].start;
+                const dst = (world[v.name] = new globalThis[v.type](memory, ptr, v.length));
+                if (v.plain) dst.set(initial[v.name]);
+            });
+        } else
+            abi.arrays.forEach((k, i) => {
+                world[k] = new types[manifest.passes.gridType](memory, ptrs[i], initial[k].length);
+                world[k].set(initial[k]);
+            });
         abi.stacks.forEach((k, i) => {
             for (const v of initial[k]) m.push(w, i, v);
             Object.defineProperty(world, k, {
@@ -101,6 +129,7 @@ function factory(Owner, manifest, copyRows) {
                           return v;
                       });
                       const result = fn(w, ...input);
+                      if (layout && Number.isNaN(result) && m.is_missing(w)) return undefined;
                       return s.result === 'bool' ? Boolean(result) : result;
                   };
         }

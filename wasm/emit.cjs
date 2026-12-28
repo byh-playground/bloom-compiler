@@ -23,7 +23,11 @@ class WasmBackend {
                   : new ProgramIR(input);
         const { source } = ir;
         const { owner } = ir.layout;
-        const { table, id, abi } = analyze(ir, this.options);
+        const inferred = (ir.arrays ?? []).map((a) => a.name).filter((k) => !this.options.stacks?.includes(k));
+        const arrays = [...new Set([...(this.options.arrays ?? []), ...inferred])];
+        const views = arrays.length > 0 && (inferred.length > 0 || !this.options.indexArrays);
+        const { table, id, abi } = analyze(ir, { ...this.options, arrays });
+        if (views) abi.views = true;
         const fields = [...ir.fields.values()];
         const schema = Object.fromEntries(
             fields.map((f) => [
@@ -41,7 +45,7 @@ class WasmBackend {
             table,
             abi,
             schema,
-            this.options,
+            views ? { ...this.options, indexArrays: false } : this.options,
             precision,
             lifetime,
         );
@@ -161,6 +165,10 @@ class WasmBackend {
                 if (a.t !== 'grid') fail(n);
                 const vec = 'self.grid[' + a.x + ' as usize]';
                 const offset = index.t === 'f64' ? 'grid_index(' + index.x + ')' : cast(index, 'i32') + ' as usize';
+                if (views) {
+                    const id = a.x + ' as usize';
+                    return obj('self.read_view(' + id + ',' + offset + ')', 'f64');
+                }
                 const item = vec + '.get(' + offset + ')';
                 if (gridType === 'i32') {
                     const p = spec.entry.parents.get(n);
@@ -174,7 +182,7 @@ class WasmBackend {
                     )
                         return obj('(*' + item + '.unwrap_or(&0))');
                     if (linkReads.has(n)) return obj('(*' + item + '.unwrap_or(&-1))', 'i32');
-                    return obj('(' + item + '.map_or(f64::NAN,|v| *v as f64))', 'f64');
+                    return { x: '(' + item + '.map_or(f64::NAN,|v| *v as f64))', t: 'f64', checked: item };
                 }
                 return obj('(*' + item + '.unwrap_or(&f64::NAN))', 'f64');
             }
@@ -186,6 +194,8 @@ class WasmBackend {
                 return obj('self.state_' + key, abi.state[key]);
             }
             const slot = boundSlot ?? (root === 'this' ? obj('unit_slot', 'slot') : expr(n.object));
+            if (views && key === 'length' && slot.t === 'grid')
+                return obj('(self.views[' + slot.x + ' as usize].len as f64)', 'f64');
             if (key === 'length' && ['stack', 'grid'].includes(slot.t))
                 return obj(
                     '(self.' + (slot.t === 'grid' ? 'grid' : 'stacks') + '[' + slot.x + ' as usize].len() as f64)',
@@ -267,7 +277,9 @@ class WasmBackend {
                 fail(n);
             }
             if (receiver?.t === 'grid' && name === 'fill' && args.length === 1)
-                return obj('self.grid[' + receiver.x + ' as usize].fill(' + cast(args[0], gridType) + ')', '()');
+                return views
+                    ? obj('self.fill_view(' + receiver.x + ' as usize,' + cast(args[0], 'f64') + ')', '()')
+                    : obj('self.grid[' + receiver.x + ' as usize].fill(' + cast(args[0], gridType) + ')', '()');
             if (receiver && receiver.t !== 'slot') fail(n);
             const target = table.get(id(Boolean(receiver), name));
             if (!target || target.output || args.length > target.params.length) fail(n);
@@ -330,6 +342,28 @@ class WasmBackend {
                     let a = expr(n.left),
                         b = expr(n.right),
                         op = n.operator.replace('===', '==').replace('!==', '!=');
+                    // A missing element cannot equal any integer, including -1.
+                    // Keep the checked read and avoid widening to f64 for literal comparisons.
+                    if (
+                        infer &&
+                        a.checked &&
+                        b.t === 'i32' &&
+                        ['==', '!='].includes(op) &&
+                        (n.right.type === 'Literal' ||
+                            (n.right.operator === '-' && n.right.argument?.type === 'Literal'))
+                    )
+                        return obj('(' + a.checked + op + 'Some(&' + b.x + '))', 'bool');
+                    if (views && a.t === 'grid' && b.t === 'grid' && ['==', '!='].includes(op))
+                        return obj(
+                            '(self.views[' +
+                                a.x +
+                                ' as usize].identity' +
+                                op +
+                                'self.views[' +
+                                b.x +
+                                ' as usize].identity)',
+                            'bool',
+                        );
                     if (op === '**' && n.right.value === 2) return obj('sq(' + cast(a, 'f64') + ')', 'f64');
                     if (!['&', '|', '+', '-', '*', '/', '%', '==', '!=', '<', '>', '<=', '>='].includes(op)) fail(n);
 
@@ -427,8 +461,29 @@ class WasmBackend {
                     }
                     if (!['=', '+=', '-=', '*=', '/=', '%='].includes(n.operator)) fail(n);
                     if (n.left.computed) {
-                        if (n.operator !== '=') fail(n);
                         const arr = expr(n.left.object);
+                        if (views && arr.t === 'grid') {
+                            const index = cast(expr(n.left.property), 'f64'),
+                                rhs = expr(n.right);
+                            const value =
+                                n.operator === '='
+                                    ? rhs.x
+                                    : '(self.read_view(view_id,idx)' + n.operator[0] + cast(rhs, 'f64') + ')';
+                            const t = n.operator === '=' ? rhs.t : 'f64';
+                            return obj(
+                                '({let view_id=' +
+                                    arr.x +
+                                    ' as usize;let idx=grid_index(' +
+                                    index +
+                                    ');let v=' +
+                                    value +
+                                    ';self.write_view(view_id,idx,' +
+                                    cast(obj('v', t), 'f64') +
+                                    ');v})',
+                                t,
+                            );
+                        }
+                        if (n.operator !== '=') fail(n);
                         if (!['grid', 'buffer'].includes(arr.t)) fail(n);
                         const index = cast(expr(n.left.property), 'usize'),
                             rhs = expr(n.right);
@@ -570,8 +625,21 @@ class WasmBackend {
                 case 'BreakStatement':
                     return 'break ' + label + '_loop;';
                 case 'ReturnStatement': {
+                    const boundary = views && spec.result === 'f64' && abi.exports.some((e) => e.key === spec.key);
+                    if (boundary && n.argument?.computed && n.argument.type === 'MemberExpression') {
+                        const arr = expr(n.argument.object);
+                        if (arr.t === 'grid')
+                            return (
+                                '{let id=' +
+                                arr.x +
+                                ' as usize;let i=grid_index(' +
+                                cast(expr(n.argument.property), 'f64') +
+                                ');self.missing=i>=self.views[id].len;return self.read_view(id,i);}'
+                            );
+                    }
                     const value = n.argument && expr(n.argument);
                     if ((value?.t === 'bool') !== (spec.result === 'bool')) fail(n);
+                    if (boundary) return '{let answer=' + cast(value, 'f64') + ';self.missing=false;return answer;}';
                     if (value?.t !== 'i32') integralReturn = false;
                     return 'return ' + (value ? cast(value, spec.result) : '') + ';';
                 }
@@ -646,11 +714,26 @@ class WasmBackend {
             .replace('LAYOUT_COLUMNS', layout)
             .replace(
                 'GRID_FIELDS',
-                fixed
-                    ? 'grid:[Vec<' + gridType + '>;' + abi.arrays.length + '],used:usize'
-                    : 'grid:Vec<Vec<' + gridType + '>>',
+                views
+                    ? 'views:Vec<View>,storage:Vec<Vec<u8>>,missing:bool'
+                    : fixed
+                      ? 'grid:[Vec<' + gridType + '>;' + abi.arrays.length + '],used:usize'
+                      : 'grid:Vec<Vec<' + gridType + '>>',
             )
-            .replace('GRID_INIT', fixed ? 'grid:std::array::from_fn(|_|vec![]),used:0' : 'grid:vec![]')
+            .replace(
+                'ARRAY_METHODS',
+                views
+                    ? ''
+                    : '#[no_mangle] extern "C" fn add_array(&mut self,len:usize)->usize {let mut a=GRID_ALLOC;let p=a.as_mut_ptr() as usize;GRID_PUSH;p}',
+            )
+            .replace(
+                'GRID_INIT',
+                views
+                    ? 'views:vec![],storage:vec![],missing:false'
+                    : fixed
+                      ? 'grid:std::array::from_fn(|_|vec![]),used:0'
+                      : 'grid:vec![]',
+            )
             .replace('GRID_PUSH', fixed ? 'self.grid[self.used]=a;self.used+=1' : 'self.grid.push(a)')
             .replace('GRID_ALLOC', 'vec![0' + gridType + ';len]')
             .replace('STATE_FIELDS', states.map(([k, t]) => 'state_' + k + ':' + t + ',').join(''))
@@ -681,7 +764,7 @@ class WasmBackend {
                 () => [...table.values()].map(emit).join('\n') + (ir.constants ? batches(table) : ''),
             );
         return {
-            rust,
+            rust: views ? rust + fs.readFileSync(path.join(__dirname, 'views.rs.in'), 'utf8') : rust,
             ir: ir.summary(),
             store: ir.layout.store,
             owner: owner.id.name,
@@ -695,7 +778,7 @@ class WasmBackend {
                 bytes,
                 tombstones,
                 cursors: counters.size,
-                gridType,
+                gridType: views ? 'views' : gridType,
                 links: links.size,
                 windows,
                 indexFlow: narrow.size,

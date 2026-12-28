@@ -148,6 +148,7 @@ function compile(input, { enabled = true, storage = 'auto', typed = true, ranges
         }
         return {
             code,
+            bindMemory: ir.bindMemory.bind(ir),
             report: {
                 status: 'compiled',
                 mode: 'columns',

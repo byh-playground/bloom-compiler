@@ -1,4 +1,5 @@
 'use strict';
+const { arrayMemory, bindMemory } = require('./memory.cjs');
 const { walk, parseJS } = require('./ast.cjs');
 const { Layout, self } = require('./layout.cjs');
 const { Evidence, observeWrite } = require('./evidence.cjs');
@@ -13,6 +14,7 @@ class ProgramIR {
         this.tree = tree;
         this.layout = new Layout(tree, (n) => source.slice(n.start, n.end));
         const { owner, entity } = this.layout;
+        this.arrays = arrayMemory(owner);
         this.operations = new Map();
         this.methods = new Map();
         this.fields = new Map();
@@ -148,6 +150,9 @@ class ProgramIR {
                 }
         }
     }
+    bindMemory(owner, names = this.arrays.map((a) => a.name)) {
+        return bindMemory(owner, names);
+    }
     describe() {
         return {
             ...this.summary(),
@@ -170,6 +175,7 @@ class ProgramIR {
     summary() {
         return {
             version: 1,
+            arrays: this.arrays.map((a) => ({ ...a })),
             fields: Object.fromEntries([...this.fields].map(([k, f]) => [k, f.storage.type])),
             methods: [...this.methods.values()].map((m) => ({
                 owner: m.entity ? this.layout.entity.id.name : this.layout.owner.id.name,

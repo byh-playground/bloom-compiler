@@ -21,24 +21,48 @@ layout!(LAYOUT_COLUMNS);
 // JS ToInt32 truncates toward zero and keeps the low 32 bits. Rust saturates.
 #[inline]
 fn to_int32(x: f64) -> i32 {
-    if x >= -2147483648.0 && x < 2147483648.0 { return x as i32; }
-    ((x % 4294967296.0) as i64) as i32
+    // Only a saturated endpoint can conceal a lost high bit.
+    // NaN already converts to zero. Both infinities take the slow path.
+    let i = x as i32;
+    if i == i32::MAX || i == i32::MIN { wrap_int32(x) } else { i }
 }
+#[cold]
+#[inline(never)]
+fn wrap_int32(x: f64) -> i32 { ((x % 4294967296.0) as i64) as i32 }
 // Preserve JS NaN propagation and signed zero on ties.
 #[inline]
-fn js_min(a:f64,b:f64)->f64 {
-    if a.is_nan() || b.is_nan() { return -f64::NAN; }
-    if a < b || (a == b && a.is_sign_negative()) { a } else { b }
+fn js_min(a: f64, b: f64) -> f64 {
+    if a < b {
+        a
+    } else if a == 0.0 && b == 0.0 {
+        f64::from_bits(a.to_bits() | b.to_bits())
+    } else if a.is_nan() {
+        a
+    } else {
+        b
+    }
 }
 #[inline]
-fn js_max(a:f64,b:f64)->f64 {
-    if a.is_nan() || b.is_nan() { return -f64::NAN; }
-    if a > b || (a == b && a.is_sign_positive()) { a } else { b }
+fn js_max(a: f64, b: f64) -> f64 {
+    if a > b {
+        a
+    } else if a == 0.0 && b == 0.0 {
+        f64::from_bits(a.to_bits() & b.to_bits())
+    } else if a.is_nan() {
+        a
+    } else {
+        b
+    }
 }
 #[inline]
-fn grid_index(x:f64)->usize {
-    let i=x as usize;
-    if i as f64 == x {i} else {usize::MAX}
+fn grid_index(x: f64) -> usize {
+    // WASM storage lengths fit signed i32. Negative indices cast past the end.
+    let i = x as i32;
+    if i as f64 == x {
+        i as usize
+    } else {
+        usize::MAX
+    }
 }
 fn sq(x: f64) -> f64 { x*x }
 fn truth(x:f64)->bool {x!=0.0 && !x.is_nan()}
@@ -59,9 +83,7 @@ extern "C" fn init(cap:usize, width:usize, stacks:usize)->*mut World {
 }
 impl World {
     #[no_mangle] extern "C" fn ptr(&self,i:usize)->usize {self.p[i]}
-    #[no_mangle] extern "C" fn add_array(&mut self,len:usize)->usize {
-        let mut a=GRID_ALLOC; let p=a.as_mut_ptr() as usize; GRID_PUSH; p
-    }
+    ARRAY_METHODS
     #[no_mangle] extern "C" fn stack_ptr(&self,i:usize)->usize {self.stacks[i].as_ptr() as usize}
     #[no_mangle] extern "C" fn stack_len(&self,i:usize)->usize {self.stacks[i].len()}
     #[no_mangle] extern "C" fn push(&mut self,i:usize,v:i32){assert!(self.stacks[i].len()<self.live.len());self.stacks[i].push(v)}

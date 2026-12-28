@@ -21,11 +21,11 @@ module.exports = async function audit(dir) {
             id,
         );
     }
-    async function run(id, s, opts, check, fallback = false) {
+    async function run(id, s, opts, check) {
         const b = build(s, path.join(dir, id), opts),
             { createField } = await import(pathToFileURL(b.adapter));
         const w = createField(b.module, 4);
-        assert.equal(Boolean(w.columns), !fallback, id + ' engine');
+        assert.equal(Boolean(w.columns), true, id + ' engine');
         compare(id, check(createField(null, 4)), check(w));
         return b.manifest.passes;
     }
@@ -42,7 +42,6 @@ module.exports = async function audit(dir) {
         ),
         { arrays: ['list'] },
         (o) => o.write(0, 256),
-        true,
     );
     await run(
         'alias',
@@ -52,7 +51,6 @@ module.exports = async function audit(dir) {
         ),
         { arrays: ['list', 'other'] },
         (o) => o.write(0, 42),
-        true,
     );
     await run(
         'getter',
@@ -85,11 +83,11 @@ module.exports = async function audit(dir) {
         (o) => [o.getAlert(), typeof o.getAlert()],
     );
     const k =
-        'export class K{static small(x){return Math.min(0,x)} static clamp(x){return Math.max(0,Math.sqrt(x))} static toInt(x){return x|0} static plus(x,b=1){return x+b}}';
+        'export class K{static lo(x,y){return Math.min(x,y)} static hi(x,y){return Math.max(x,y)} static small(x){return Math.min(0,x)} static clamp(x){return Math.max(0,Math.sqrt(x))} static toInt(x){return x|0} static plus(x,b=1){return x+b}}';
 
     const b = build(k, path.join(dir, 'batch'), {
             className: 'K',
-            kernels: ['small', 'clamp', 'toInt', 'plus'],
+            kernels: ['lo', 'hi', 'small', 'clamp', 'toInt', 'plus'],
         }),
         { createK, createJS } = await import(pathToFileURL(b.adapter));
     const js = createJS(Function(k.replace('export ', '') + ';return K')()),
@@ -102,6 +100,42 @@ module.exports = async function audit(dir) {
     ]) {
         const test = (e) => e[key](new Float64Array(4), Float64Array.from(input));
         compare(key, test(js), test(w));
+    }
+    const edge = [
+        0,
+        -0,
+        Infinity,
+        -Infinity,
+        NaN,
+        Number.MIN_VALUE,
+        Number.MAX_VALUE,
+        -2147483648,
+        2147483648,
+        4294967297,
+        -2147483649,
+        0.1,
+        -0.1,
+    ];
+    const x = new Float64Array(100000 + edge.length ** 2),
+        y = new Float64Array(x.length);
+    let i = 0;
+    for (const a of edge)
+        for (const b of edge) {
+            x[i] = a;
+            y[i++] = b;
+        }
+    // Generate raw IEEE-754 patterns, including subnormals and large exponents.
+    const bits = new BigUint64Array(x.buffer);
+    let seed = 657n;
+    for (; i < x.length; i++) {
+        seed = BigInt.asUintN(64, seed * 6364136223846793005n + 1n);
+        bits[i] = seed;
+        y[i] = x[i - 1];
+    }
+    const batch = createK(b.module, x.length, 0);
+    for (const key of ['lo', 'hi', 'toInt']) {
+        const run = (e) => e[key](new Float64Array(x.length), x, ...(key === 'toInt' ? [] : [y]));
+        compare(key, run(js), run(batch));
     }
     const shifted = (e) => {
         let data = Float64Array.of(1, 2, 3, 4, 5);
@@ -135,6 +169,13 @@ module.exports = async function audit(dir) {
         'constructor(n){this.center=7;this.width=5;this.head=Array.from({length:15},(_,i)=>i);this.next=new Array(15).fill(-1);',
     );
     const opts = { arrays: ['head', 'next'], indexArrays: true, indexState: ['center', 'width'] };
+    const checked = scan.replace(
+        'scan(){',
+        'matches(i){return this.head[i]===0} different(i){return this.next[i]!==-1} scan(){',
+    );
+    await run('checked', checked, opts, (o) =>
+        [-1, -0, 0.5, 1, NaN, Infinity, 2147483648, 4294967296].map((i) => [o.matches(i), o.different(i)]),
+    );
     const passes = await run('range', scan, opts, (o) => o.scan());
     assert.equal(passes.affine, 2);
     assert.equal(passes.links, 1);
@@ -170,5 +211,6 @@ module.exports = async function audit(dir) {
     assert.equal(large.windows, 0);
     const side = await run('side', rectangle.replace('cursor>=0', 'total++<100 && cursor>=0'), opts, probe);
     assert.equal(side.windows, 0);
+    await require('./array-memory.cjs')(path.join(dir, 'memory'), src);
     console.log('10 WASM regressions and index, view and numeric edge cases passed');
 };
