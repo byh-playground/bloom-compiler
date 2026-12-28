@@ -52,7 +52,6 @@ async function main(dir) {
         const dest = path.join(dir, name);
         const { manifest } = build(ir, dest, {
             ...options,
-            entryPoints: precision ? options.entryPoints : undefined,
             precision,
             lifetime,
         });

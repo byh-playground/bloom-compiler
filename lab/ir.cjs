@@ -28,19 +28,29 @@ for (const change of ['j=-1', 'let j=-1', 'cb(()=>j=-1)', '[j]=a', '']) {
     const map = intervals(parseJS('for(let j=0;j<3;j++){' + change + ';a=j%9}'), walk);
     assert.equal(map.size, change ? 0 : 1);
 }
-const src = `class Item{x=0}
+const src = `/** @bloom entity */
+class Item{x=0}
 class Scene{
  #pool;
  #find(i){return this.#pool[i]}
  constructor(){this.#pool=new Array(2).fill(null)}
+ /** @bloom optimize */
  spawn(i){this.#pool[i]=new Item()}
+ /** @bloom optimize */
  erase(i){this.#pool[i]=null}
+ /** @bloom optimize */
  relay(i){this.erase(i)}
+ /** @bloom optimize */
  call(fn){fn()}
+ /** @bloom optimize */
  forward(fn){this.call(fn)}
+ /** @bloom optimize */
  read(i){const p=this.#find(i);if(!p)return -1;return p.x}
+ /** @bloom optimize */
  unsafe(i){const p=this.#find(i);return p.x}
+ /** @bloom optimize */
  set(i,v){this.#find(i).x=v}
+ /** @bloom optimize */
  down(i){const p=this.#find(i);if(!p)return;if(p.x)p.x--}
 }`;
 const sample = new ProgramIR(src);

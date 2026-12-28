@@ -27,7 +27,11 @@ async function main() {
     await original.evaluate();
     const js = original.namespace.ActorMotion;
     const kernels = ['jumpHeight', 'launchSpeed', 'vertical', 'airFactor'];
-    const { adapter, module } = build(source, path.join(__dirname, '../dist/motion'), {
+    const annotated = kernels.reduce(
+        (s, k) => s.replace('static ' + k + '(', '/** @bloom optimize */ static ' + k + '('),
+        source,
+    );
+    const { adapter, module } = build(annotated, path.join(__dirname, '../dist/motion'), {
         className: 'ActorMotion',
         kernels,
     });

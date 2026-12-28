@@ -16,7 +16,7 @@ fs.writeFileSync('dist/slime.js', code);
 fs.writeFileSync('dist/report.json', JSON.stringify(report, null, 2));
 console.log(report);
 
-if (both) {
+if (built?.module) {
     if (report.mode !== 'columns') throw Error('JS columns unavailable');
     const { manifest } = built;
     require('node:assert/strict').deepEqual(manifest.ir, report.ir);

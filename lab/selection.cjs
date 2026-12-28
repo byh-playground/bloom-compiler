@@ -20,7 +20,12 @@ assert.equal(
     ).schema.flash,
     'f64',
 );
-assert.equal(new WasmBackend({ ...options, entryPoints: undefined }).generate(example).schema.kind, 'f64');
+assert.equal(
+    new WasmBackend(options).generate(example.replace('    spawn(t,', '    /** @bloom optimize */ spawn(t,')).schema
+        .kind,
+    'f64',
+);
+assert.throws(() => new WasmBackend({ ...options, entryPoints: ['spawn'] }).generate(example), /unmarked/);
 let clock = 0;
 const config = { warmup: 1, samples: 5, now: () => clock };
 const call =

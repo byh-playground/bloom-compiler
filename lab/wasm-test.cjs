@@ -13,6 +13,7 @@ async function verify(src, dir, n, ticks) {
     const ref = createBattle(null, n),
         w = createBattle(module, n);
     assert.equal(manifest.methods.length, 15);
+    assert.deepEqual(manifest.ir.roots, ['divide', 'join', 'step', 'pack']);
     assert(w.columns);
     assert(!createBattle(module, 10, 0, [0, 0.5, 0], 0).columns);
     const out = new Float32Array(ref.cap * 6);

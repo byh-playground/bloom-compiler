@@ -7,7 +7,6 @@ const options = {
     indexArrays: true,
     indexFields: ['cellId', 'partnerId', 'targetId'],
     indexState: ['gw', 'count', 'cap', 'tick', 'st', 'mt'],
-    entryPoints: ['step', 'pack', 'divide', 'join'],
     arrays: ['a', 'e', 'food', 'front', 'guard', 'queue', 'next', 'tech'],
     stacks: ['free'],
     host: ['input'],

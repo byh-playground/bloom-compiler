@@ -1,11 +1,11 @@
 // Existing view classes already own their storage. Only substitute paired,
 // side-effect-free accessors on the same receiver inside ordinary methods.
 const { walk, apply } = require('./ast.cjs');
-function lowerAccessors(ast, src) {
+function lowerAccessors({ owner, roots }, src) {
     const edits = [],
         methods = [];
     const text = (n) => src.slice(n.start, n.end);
-    for (const cls of ast.body) {
+    for (const cls of [owner]) {
         if (cls.type !== 'ClassDeclaration' || cls.superClass || cls.body.body.some((m) => m.computed)) continue;
         const columns = new Map();
         const privateMember = (n) =>
@@ -45,7 +45,7 @@ function lowerAccessors(ast, src) {
         }
         if (!columns.size) continue;
         for (const m of cls.body.body) {
-            if (m.kind !== 'method' || m.static) continue;
+            if (!roots.has(m) || m.kind !== 'method' || m.static) continue;
             const patches = [];
             let reason;
             walk(m.value.body, (n) => {

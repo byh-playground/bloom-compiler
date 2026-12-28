@@ -1,3 +1,4 @@
+/** @bloom entity */
 class Unit {
     x = 0;
     y = 0;
@@ -171,6 +172,7 @@ class Battle {
             }
         return b;
     }
+    /** @bloom optimize */
     divide() {
         this.cancelPairs();
         let end = this.count;
@@ -199,6 +201,7 @@ class Battle {
     cancelPairs() {
         for (let slot = 0; slot < this.count; slot++) if (this.#unit(slot)?.kind) this.#unit(slot).partnerId = -1;
     }
+    /** @bloom optimize */
     join() {
         this.cancelPairs();
         this.build();
@@ -238,6 +241,7 @@ class Battle {
             }
         }
     }
+    /** @bloom optimize */
     step() {
         if (this.#unit(0).mass <= 0 || !this.enemy) return;
         this.tick++;
@@ -429,6 +433,7 @@ class Battle {
             actor.y = Math.fround(Math.max(4, Math.min(this.h - 4, actor.y + actor.velocityY)));
         }
     }
+    /** @bloom optimize */
     pack(p) {
         let k = 0;
         for (let i = this.count - 1; i >= 0; i--) {

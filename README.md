@@ -1,6 +1,33 @@
 # BLOOM Compiler
 
-일반 JavaScript 클래스에서 유닛 조회와 필드 접근을 분석합니다. 최적화할 수 있는 메서드만 빌드할 때 바꾸고, 나머지 메서드는 원문으로 남깁니다.
+개발자가 주석으로 최적화할 메서드를 고릅니다. BLOOM은 지정된 메서드와 그 의존성에만 변환을 시도합니다. 주석이 없는 소스는 그대로 실행됩니다.
+
+```js
+/** @bloom entity */
+class Unit {
+    x = 0;
+}
+
+class World {
+    #slots;
+    #at(i) {
+        return this.#slots[i];
+    }
+    constructor() {
+        this.#slots = new Array(1).fill(null);
+        this.#slots[0] = new Unit();
+    }
+    /** @bloom optimize */
+    step(i) {
+        this.#at(i).x++;
+    }
+    inspect(i) {
+        return this.#at(i).x;
+    }
+}
+```
+
+위 예제에서 `step`과 풀 저장에 필요한 코드는 변환할 수 있습니다. `inspect` 본문은 유지합니다. [주석 규칙과 전환 실측](docs/opt-in.md)
 
 [슬라임 원본](examples/slime.js) · [컴파일러](compiler.cjs) · [지원 범위와 재현 방법](docs/handoff.md)
 
