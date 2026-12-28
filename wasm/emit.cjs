@@ -11,20 +11,24 @@ const { analyze } = require('./abi.cjs');
 const obj = (x, t = 'i32') => ({ x, t });
 
 class WasmBackend {
+    #flags;
     constructor(options = {}) {
-        this.options = options;
+        this.#flags = Object.freeze(require('../contracts.cjs').flags(options));
     }
     generate(input) {
         const ir =
             input instanceof ProgramIR || input instanceof StaticIR
                 ? input
                 : require('../scope.cjs').directives(input)?.isStatic
-                  ? new StaticIR(input, this.options)
+                  ? new StaticIR(input)
                   : new ProgramIR(input);
         const { source } = ir;
         if (ir.scope.numericFallback) throw Error('Unsupported unstable numeric intrinsic');
         const { owner } = ir.layout;
-        const options = require('../contracts.cjs').resolve(ir, this.options);
+        const options = {
+            ...this.#flags,
+            ...require('../contracts.cjs').resolve(ir),
+        };
         const inferred = (ir.arrays ?? []).map((a) => a.name).filter((k) => !options.stacks?.includes(k));
         const arrays = [...new Set([...(options.arrays ?? []), ...inferred])];
         const views = arrays.length > 0 && (inferred.length > 0 || !options.indexArrays);
@@ -41,10 +45,7 @@ class WasmBackend {
         );
         if ((!fields.length && !ir.constants) || Object.values(schema).includes(undefined))
             throw Error('Unsupported WASM storage');
-        const { bytes, tombstones, counters, lifetime, precision } = specialize(ir, schema, {
-            ...options,
-            entryPoints: options.entryPoints ?? ir.scope.names,
-        });
+        const { bytes, tombstones, counters, lifetime, precision } = specialize(ir, schema, options);
         const { fixed, gridType, reverse, zeroExit, links, linkReads, ranges, indexOps, limits } = indexPlan(
             ir,
             table,

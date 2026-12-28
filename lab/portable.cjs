@@ -45,7 +45,7 @@ async function test(dir) {
  /** @bloom optimize */ static drag(x,v=this.base){return x*v}
  static external(v){return external(v)}
  }`;
-    const numeric = build(sc, path.join(dir, 'static'), { className: 'Resistance', kernels: ['drag'] });
+    const numeric = build(sc, path.join(dir, 'static'));
     const { createResistance } = await import(pathToFileURL(numeric.adapter));
     const batched = createResistance(numeric.module, 4, 2);
     const [inlet, outlet] = batched.buffers;

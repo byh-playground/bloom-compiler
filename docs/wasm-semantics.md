@@ -31,6 +31,7 @@ v0.8.0은 [공통 배열 메모리 모델](array-memory.md)을 사용하며, 위
 npm run check
 npm run verify:portable
 npm run verify:passes
+# v0.7.1 체크아웃의 비교 스크립트 사용
 BLOOM_BASELINE=../base8 node lab/wasm-compare.cjs
 ```
 

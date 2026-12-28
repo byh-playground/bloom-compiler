@@ -14,16 +14,10 @@ const builders = [
     require(path.resolve(process.env.BLOOM_BASELINE, 'wasm/build.cjs')),
     require('../wasm/build.cjs'),
 ];
-async function compare(dir, name, source, opts, n, width) {
+async function compare(dir, name, source, n, width) {
     const make = [];
     for (const [i, b] of builders.entries()) {
-        const base = [...(reference ? [reference] : []), process.env.BLOOM_BASELINE][i];
-        const prior = base && name === 'Battle' ? require(path.resolve(base, 'lab/slime.cjs')) : null;
-        const compiled = b.build(
-            prior?.example ?? source,
-            path.join(dir, name + i),
-            base ? (prior?.options ?? opts) : undefined,
-        );
+        const compiled = b.build(source, path.join(dir, name + i));
         const create = (await import(pathToFileURL(compiled.adapter)))['create' + name];
         if (i === 0 && !reference) make.push(() => create(null, n));
         make.push(() => create(compiled.module, n));
@@ -80,15 +74,6 @@ async function compare(dir, name, source, opts, n, width) {
     );
 }
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'compare-'));
-compare(dir, 'Battle', example, undefined, 50000, 6)
-    .then(() =>
-        compare(
-            dir,
-            'Orbit',
-            fs.readFileSync(path.join(__dirname, '../examples/orbit.js'), 'utf8'),
-            { outputs: { draw: 3 } },
-            100000,
-            3,
-        ),
-    )
+compare(dir, 'Battle', example, 50000, 6)
+    .then(() => compare(dir, 'Orbit', fs.readFileSync(path.join(__dirname, '../examples/orbit.js'), 'utf8'), 100000, 3))
     .finally(() => fs.rmSync(dir, { recursive: true, force: true }));

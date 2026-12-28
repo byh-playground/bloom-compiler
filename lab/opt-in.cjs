@@ -72,7 +72,7 @@ assert.deepEqual(
     ['update'],
 );
 assert(!modulePlan.methods.includes('render'));
-assert.throws(() => new WasmBackend({ entryPoints: ['advance'] }).generate(ir), /unmarked/);
+assert.throws(() => new WasmBackend({ entryPoints: ['advance'] }).generate(ir), /Unsupported WASM option/);
 for (const op of ['delete p.view().x', 'Object.freeze(p.view())', 'Object.defineProperty(p.view(),"x",{value:42})']) {
     untouched(source + 'function fix(p){' + op + '}');
     untouched(source.replace(retained, 'render(){' + op.replace('p.view()', 'this.#at(0)') + '}'));
@@ -80,7 +80,7 @@ for (const op of ['delete p.view().x', 'Object.freeze(p.view())', 'Object.define
 for (const name of ['WeakMap', 'Object', 'Math', 'Array']) untouched('function ' + name + '(){}' + source);
 const kernel = 'export class K{static cold(x){return x}' + opt + 'static hot(x){return x+1}}';
 assert.deepEqual(new WasmBackend().generate(kernel).methods, ['hot']);
-assert.throws(() => new WasmBackend({ className: 'K', kernels: ['cold'] }).generate(kernel), /unmarked/);
+assert.throws(() => new WasmBackend({ className: 'K', kernels: ['cold'] }).generate(kernel), /Unsupported WASM option/);
 for (const key of ['"hot"', '["hot"]', 'hot'])
     assert.throws(() => new WasmBackend().generate(kernel.replace('cold', key)), /Duplicate|computed/);
 assert.deepEqual(compile(example).report.ir.roots, ['divide', 'join', 'step', 'pack']);

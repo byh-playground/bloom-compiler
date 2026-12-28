@@ -121,10 +121,10 @@ function collect(tags, owner, entity, roots) {
         groups = [],
         external = [];
     function storage(names, init, tag) {
-        const integral = tag === 'array i32';
-        expect(result.indexArrays === undefined || result.indexArrays === integral, 'mixed array types');
-        result.indexArrays = integral;
-        for (const name of names) add('arrays', name);
+        for (const name of names) {
+            add('arrays', name);
+            (result.arrayTypes ??= Object.create(null))[name] = tag.slice(6);
+        }
         if (init.type === 'Identifier') {
             external.push(...names);
             return;
@@ -247,28 +247,30 @@ function collect(tags, owner, entity, roots) {
     }
     return result;
 }
-function resolve(ir, opts) {
-    const c = ir.scope.contracts;
-    if (!c || !Object.keys(c).length) return opts;
-    for (const k of [
-        'arrays',
-        'indexArrays',
-        'host',
-        'outputs',
-        'outputLimits',
-        'stacks',
-        'constructorDefaults',
-        'indexFields',
-        'indexState',
-        'integers',
-    ])
-        expect(opts[k] === undefined, 'conflicting option ' + k);
-    expect(!c.indexArrays || !ir.arrays.length, 'mixed typed views and index arrays');
-    for (const view of ir.arrays ?? [])
+// Never pass an external ABI to the backend, even for an unmarked file.
+function flags(input = {}) {
+    const result = Object.create(null);
+    if (!input || typeof input !== 'object' || ![Object.prototype, null].includes(Object.getPrototypeOf(input)))
+        throw Error('Unsupported WASM options');
+    for (const key of Reflect.ownKeys(input)) {
+        if (!['precision', 'lifetime', 'windows', 'indexFlow'].includes(key) || typeof input[key] !== 'boolean')
+            throw Error('Unsupported WASM option ' + String(key) + '; use @bloom annotations');
+        result[key] = input[key];
+    }
+    return result;
+}
+function resolve(ir) {
+    const c = ir.scope.contracts ?? {};
+    for (const view of ir.arrays ?? []) {
+        const type = c.arrayTypes?.[view.name];
         expect(
-            !c.arrays?.includes(view.name) && !c.stacks?.includes(view.name) && !c.indexState?.includes(view.name),
+            (!type || view.type === (type === 'i32' ? 'Int32Array' : 'Float64Array')) &&
+                !c.stacks?.includes(view.name) &&
+                !c.indexState?.includes(view.name),
             'conflicting typed view ' + view.name,
         );
+    }
+    const indexArrays = !!c.arrays?.every((k) => c.arrayTypes[k] === 'i32');
     const outputs = Object.create(null),
         outputLimits = Object.create(null);
     for (const m of ir.scope.roots)
@@ -277,6 +279,6 @@ function resolve(ir, opts) {
             outputs[m.key.name] = count;
             outputLimits[m.key.name] = limit;
         }
-    return { ...opts, ...c, outputs, outputLimits };
+    return { ...c, indexArrays, outputs, outputLimits };
 }
-module.exports = { collect, resolve };
+module.exports = { collect, resolve, flags };

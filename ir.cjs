@@ -155,8 +155,10 @@ class ProgramIR {
                 }
         }
     }
-    bindMemory(owner, names = this.arrays.map((a) => a.name)) {
-        return bindMemory(owner, names);
+    bindMemory(owner) {
+        const c = this.scope.contracts;
+        const names = [...new Set([...(c.arrays ?? []), ...this.arrays.map((a) => a.name)])];
+        return bindMemory(owner, names, c.arrayTypes);
     }
     describe() {
         return {

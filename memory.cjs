@@ -51,7 +51,7 @@ function arrayMemory(owner, selected) {
 }
 // This function is also serialized into standalone adapters. One region per
 // backing buffer, one identity per view object. Never copy unrelated bytes.
-function bindMemory(owner, names) {
+function bindMemory(owner, names, arrayTypes = {}) {
     const kinds = [
         'Int8Array',
         'Uint8Array',
@@ -70,7 +70,11 @@ function bindMemory(owner, names) {
     for (const name of names) {
         const value = owner[name];
         const plain = Array.isArray(value);
-        const type = plain ? 'Float64Array' : value?.constructor?.name;
+        const declared = Object.hasOwn(arrayTypes, name) ? arrayTypes[name] : null;
+        const expected = declared === 'i32' ? 'Int32Array' : 'Float64Array';
+        const type = plain ? expected : value?.constructor?.name;
+        if (declared && type !== expected) return null;
+        if (objects.has(value) && views[objects.get(value)].type !== type) return null;
         if (
             !plain &&
             (!ArrayBuffer.isView(value) ||
@@ -83,10 +87,15 @@ function bindMemory(owner, names) {
             return null;
         if (plain)
             for (let i = 0; i < value.length; i++)
-                if (!Object.hasOwn(value, i) || typeof value[i] !== 'number') return null;
+                if (
+                    !Object.hasOwn(value, i) ||
+                    typeof value[i] !== 'number' ||
+                    (declared === 'i32' && !Object.is(value[i] | 0, value[i]))
+                )
+                    return null;
         const buffer = plain ? value : value.buffer,
             offset = plain ? 0 : value.byteOffset,
-            bytes = plain ? value.length * 8 : value.byteLength;
+            bytes = plain ? value.length * (declared === 'i32' ? 4 : 8) : value.byteLength;
         if (!buffers.has(buffer)) {
             buffers.set(buffer, regions.length);
             regions.push({ start: offset, end: offset + bytes, source: name, spans: [] });
