@@ -4,6 +4,10 @@ const { WasmBackend } = require('../wasm/emit.cjs');
 const example = fs.readFileSync(path.join(__dirname, '../examples/slime.js'), 'utf8');
 const options = {
     constructorDefaults: [null, 0, [0, 0, 0], 0],
+    indexArrays: true,
+    indexFields: ['cellId', 'partnerId', 'targetId'],
+    indexState: ['gw', 'count', 'cap', 'tick', 'st', 'mt'],
+    entryPoints: ['step', 'pack', 'divide', 'join'],
     arrays: ['a', 'e', 'food', 'front', 'guard', 'queue', 'next', 'tech'],
     stacks: ['free'],
     host: ['input'],

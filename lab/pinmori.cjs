@@ -31,7 +31,7 @@ async function main() {
         className: 'ActorMotion',
         kernels,
     });
-    const { createActorMotion } = await import(pathToFileURL(adapter));
+    const { createActorMotion, createJS } = await import(pathToFileURL(adapter));
     const size = 100000,
         wasm = createActorMotion(module, size, 6);
     const array = () => new Float64Array(size);
@@ -60,19 +60,40 @@ async function main() {
         wasm.vertical(c[2], c[0], c[1], elapsed);
         wasm.airFactor(c[3], elapsed);
     }
-    const samples = [[], [], []];
+    reference();
+    const start = performance.now();
+    const batches = createJS(js);
+    const { api, report } = require('../wasm/select.cjs').selectBatches(batches, wasm, {
+        jumpHeight: { inputs: [distances], length: size },
+        launchSpeed: { inputs: [a[0]], length: size },
+        vertical: { inputs: [a[0], a[1], durations], length: size },
+        airFactor: { inputs: [durations], length: size },
+    });
+    console.log('calibration ms', performance.now() - start, report);
+    for (const r of Object.values(report)) assert(r.match);
+    function run(engine, rows) {
+        engine.jumpHeight(rows[0], distances);
+        engine.launchSpeed(rows[1], rows[0]);
+        engine.vertical(rows[2], rows[0], rows[1], durations);
+        engine.airFactor(rows[3], durations);
+    }
+    const d = kernels.map(array),
+        e = kernels.map(array);
+    const automatic = () => run(api, d),
+        jsBatch = () => run(batches, e);
+    const samples = [[], [], [], [], []];
     for (let t = -60; t < 320; t++) {
         distance[0] = distances[0] = t + 60;
         elapsed[0] = durations[0] = t + 65;
-        for (let j = 0; j < 3; j++) {
-            const i = (j + t + 60) % 3;
-            const fn = [reference, generated, resident][i];
+        for (let j = 0; j < 5; j++) {
+            const i = (j + t + 60) % 5;
+            const fn = [reference, generated, resident, jsBatch, automatic][i];
             const start = performance.now();
             fn();
             if (t >= 0) samples[i].push(performance.now() - start);
         }
         for (let k = 0; k < 4; k++)
-            for (const v of [b[k], c[k]])
+            for (const v of [b[k], c[k], d[k], e[k]])
                 assert(
                     Buffer.from(a[k].buffer).equals(Buffer.from(v.buffer, v.byteOffset, v.byteLength)),
                     kernels[k] + ' ' + t,

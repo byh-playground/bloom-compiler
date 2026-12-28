@@ -5,6 +5,7 @@ const { ProgramIR } = require('../ir.cjs');
 const storageTypes = { Float32Array: 'f32', Float64Array: 'f64', Uint8Array: 'u8', Int32Array: 'i32' };
 const { StaticIR, batches } = require('./static.cjs');
 const { walk } = require('../ast.cjs');
+const { specialize, indexPlan } = require('./specialize.cjs');
 const { analyze } = require('./abi.cjs');
 const obj = (x, t = 'i32') => ({ x, t });
 
@@ -33,6 +34,16 @@ class WasmBackend {
         );
         if ((!fields.length && !ir.constants) || Object.values(schema).includes(undefined))
             throw Error('Unsupported WASM storage');
+        const { bytes, tombstones, counters, lifetime, precision } = specialize(ir, schema, this.options);
+        const { fixed, gridType, reverse, zeroExit, links, linkReads, affine, indexOps, limits } = indexPlan(
+            ir,
+            table,
+            abi,
+            schema,
+            this.options,
+            precision,
+            lifetime,
+        );
         const text = (n) => source.slice(n.start, n.end);
         const fail = (n) => {
             throw Error('Unsupported ' + text(n));
@@ -59,7 +70,7 @@ class WasmBackend {
             return '((' + v.x + ')' + (v.t === 'bool' ? ' as u8' : '') + ' as ' + t + ')';
         };
         const wide = (l, r) => (l.t === r.t ? l.t : 'f64');
-        let locals, spec, label, loopId;
+        let locals, spec, label, loopId, mutated;
         // Slot indices must fit in i32. Keep monotone induction variables
         // in that representation only when the body cannot reassign them.
         const indices = new Set();
@@ -102,7 +113,12 @@ class WasmBackend {
 
                 if (a.t !== 'grid') fail(n);
                 const vec = 'self.grid[' + a.x + ' as usize]';
-                return obj('(*' + vec + '.get(' + cast(index, 'i32') + ' as usize).unwrap_or(&f64::NAN))', 'f64');
+                const item = vec + '.get(' + cast(index, 'i32') + ' as usize)';
+                if (gridType === 'i32') {
+                    if (linkReads.has(n)) return obj('(*' + item + '.unwrap_or(&-1))', 'i32');
+                    return obj('(' + item + '.map_or(f64::NAN,|v| *v as f64))', 'f64');
+                }
+                return obj('(*' + item + '.unwrap_or(&f64::NAN))', 'f64');
             }
             if (root === 'this' && !spec.entry.entity) {
                 if (ir.constants?.has(key)) return obj(ir.constants.get(key) + '_f64', 'f64');
@@ -123,6 +139,26 @@ class WasmBackend {
             if (ir.operations.get(n)?.field !== key || !Object.hasOwn(schema, key)) fail(n);
             const ref = obj('self.c.col_' + key + '[' + slot.x + ' as usize]', schema[key]);
             if (write) return ref;
+            if (n.optional && tombstones.includes(key) && schema[key] === 'u8') {
+                const parents = spec.entry.parents;
+                const chain = parents.get(n);
+                const p = parents.get(chain);
+                // Missing and zero agree in truth tests and comparisons to nonzero constants.
+                if (
+                    zeroExit.has(n) ||
+                    (p?.type === 'UnaryExpression' && p.operator === '!') ||
+                    (p?.type === 'IfStatement' && p.test === chain) ||
+                    (p?.type === 'BinaryExpression' &&
+                        p.left === chain &&
+                        ['===', '!==', '>'].includes(p.operator) &&
+                        p.right.value > 0)
+                ) {
+                    return obj('(*self.c.col_' + key + '.get(' + slot.x + ' as usize).unwrap_or(&0) as i32)', 'i32');
+                }
+            }
+            if (n.optional && schema[key] === 'f64' && tombstones.includes(key))
+                return obj('(*self.c.col_' + key + '.get(' + slot.x + ' as usize).unwrap_or(&f64::NAN))', 'f64');
+            if (precision && !n.optional && ['u8', 'i32'].includes(schema[key])) return obj(cast(ref, 'i32'), 'i32');
             const value = cast(ref, 'f64');
             return obj(n.optional ? '(if ' + cast(slot, 'bool') + '{' + value + '}else{f64::NAN})' : value, 'f64');
         }
@@ -150,7 +186,7 @@ class WasmBackend {
                 fail(n);
             }
             if (receiver?.t === 'grid' && name === 'fill' && args.length === 1)
-                return obj('self.grid[' + receiver.x + ' as usize].fill(' + cast(args[0], 'f64') + ')', '()');
+                return obj('self.grid[' + receiver.x + ' as usize].fill(' + cast(args[0], gridType) + ')', '()');
             if (receiver && receiver.t !== 'slot') fail(n);
             const target = table.get(id(Boolean(receiver), name));
             if (!target || target.output || args.length > target.params.length) fail(n);
@@ -172,6 +208,7 @@ class WasmBackend {
                 case 'Literal':
                     if (typeof n.value === 'boolean') return obj(n.raw, 'bool');
                     if (typeof n.value !== 'number' || !Number.isFinite(n.value)) fail(n);
+                    if (precision && Number.isInteger(n.value) && n.value <= 2147483647) return obj(n.value + '_i32');
                     return obj(n.value + '_f64', 'f64');
                 case 'MemberExpression':
                     return member(n);
@@ -180,7 +217,7 @@ class WasmBackend {
                 case 'UnaryExpression': {
                     const v = expr(n.argument);
                     if (n.operator === '!') return obj('(!' + cast(v, 'bool') + ')', 'bool');
-                    if (n.operator === '-') return obj('(-' + v.x + ')', v.t);
+                    if (n.operator === '-') return obj('(-' + cast(v, 'f64') + ')', 'f64');
                     return fail(n);
                 }
                 case 'LogicalExpression':
@@ -195,7 +232,27 @@ class WasmBackend {
                         op = n.operator.replace('===', '==').replace('!==', '!=');
                     if (op === '**' && n.right.value === 2) return obj('sq(' + cast(a, 'f64') + ')', 'f64');
                     if (!['&', '|', '+', '-', '*', '/', '%', '==', '!=', '<', '>', '<=', '>='].includes(op)) fail(n);
-                    const t = ['&', '|'].includes(op) ? 'i32' : ['==', '!='].includes(op) ? wide(a, b) : 'f64';
+
+                    // JS bitwise operators consume the low 32 bits. A sum or
+                    // difference of two signed i32 values is exact in Number.
+                    const parent = spec.entry.parents?.get(n);
+                    if (
+                        precision &&
+                        a.t === 'i32' &&
+                        b.t === 'i32' &&
+                        ['+', '-'].includes(op) &&
+                        ['&', '|'].includes(parent?.operator)
+                    ) {
+                        return obj('(' + a.x + ').wrapping_' + (op === '+' ? 'add' : 'sub') + '(' + b.x + ')', 'i32');
+                    }
+                    const t =
+                        indexOps.has(n) ||
+                        ['&', '|'].includes(op) ||
+                        (precision && a.t === 'i32' && b.t === 'i32' && ['<', '>', '<=', '>='].includes(op))
+                            ? 'i32'
+                            : ['==', '!='].includes(op)
+                              ? wide(a, b)
+                              : 'f64';
                     return obj('(' + cast(a, t) + ' ' + op + ' ' + cast(b, t) + ')', /[<>=]/.test(op) ? 'bool' : t);
                 }
                 case 'ConditionalExpression': {
@@ -217,15 +274,33 @@ class WasmBackend {
                             dst.x +
                             n.operator[0] +
                             (dst.t === 'f64' ? '=1.0;' : '=1;') +
-                            'prev as f64})',
-                        'f64',
+                            ((precision || lifetime) && dst.t === 'i32' ? 'prev})' : 'prev as f64})'),
+                        (precision || lifetime) && dst.t === 'i32' ? 'i32' : 'f64',
                     );
                 }
                 case 'AssignmentExpression': {
                     const op = ir.operations.get(n);
                     if (op?.op === 'create' || op?.op === 'erase') {
                         const slot = cast(expr(op.index), 'usize');
-                        if (op.op === 'erase') return obj('{self.live[' + slot + ']=0;}', '()');
+                        if (op.op === 'erase' && !tombstones.length) return obj('{self.live[' + slot + ']=0;}', '()');
+                        if (op.op === 'erase')
+                            return obj(
+                                '{let row=' +
+                                    slot +
+                                    ';self.live[row]=0;' +
+                                    tombstones
+                                        .map(
+                                            (k) =>
+                                                'self.c.col_' +
+                                                k +
+                                                '[row]=' +
+                                                (schema[k] === 'u8' ? '0' : 'f64::NAN') +
+                                                ';',
+                                        )
+                                        .join('') +
+                                    '}',
+                                '()',
+                            );
                         return obj(
                             '{self.live[' +
                                 slot +
@@ -262,7 +337,7 @@ class WasmBackend {
                                 ';' +
                                 dst +
                                 '[idx]=' +
-                                cast(obj('v', rhs.t), arr.t === 'grid' ? 'f64' : 'f32') +
+                                cast(obj('v', rhs.t), arr.t === 'grid' ? gridType : 'f32') +
                                 ';v})',
                             rhs.t,
                         );
@@ -271,7 +346,7 @@ class WasmBackend {
                     let r = expr(n.right);
                     if (n.operator !== '=') {
                         const a = expr(n.left),
-                            t = 'f64';
+                            t = indexOps.has(n) ? 'i32' : 'f64';
                         r = obj('(' + cast(a, t) + n.operator[0] + cast(r, t) + ')', t);
                     }
                     return obj(
@@ -305,7 +380,20 @@ class WasmBackend {
                                 locals.set(key, val);
                                 return '';
                             }
-                            const t = indices.has(d) ? 'i32' : val.t === 'i32' ? 'f64' : val.t;
+                            const stable = precision && val.t === 'i32' && !mutated.has(key);
+                            const t =
+                                limits.has(d) ||
+                                stable ||
+                                reverse.has(d) ||
+                                (zeroExit.has(d.init?.expression) && val.t === 'i32') ||
+                                indices.has(d) ||
+                                affine.has(d) ||
+                                links.has(d) ||
+                                counters.has(d)
+                                    ? 'i32'
+                                    : val.t === 'i32'
+                                      ? 'f64'
+                                      : val.t;
                             locals.set(key, obj(ident(key), t));
                             return (
                                 'let mut ' +
@@ -364,6 +452,11 @@ class WasmBackend {
         }
         function emit(entry) {
             spec = entry;
+            mutated = new Set();
+            walk(entry.entry.node.value.body, (v) => {
+                if (v.type === 'AssignmentExpression') mutated.add(v.left.name);
+                if (v.type === 'UpdateExpression') mutated.add(v.argument.name);
+            });
             locals = new Map();
             loopId = 0;
             label = undefined;
@@ -397,6 +490,15 @@ class WasmBackend {
         const rust = fs
             .readFileSync(path.join(__dirname, 'runtime.rs.in'), 'utf8')
             .replace('LAYOUT_COLUMNS', layout)
+            .replace(
+                'GRID_FIELDS',
+                fixed
+                    ? 'grid:[Vec<' + gridType + '>;' + abi.arrays.length + '],used:usize'
+                    : 'grid:Vec<Vec<' + gridType + '>>',
+            )
+            .replace('GRID_INIT', fixed ? 'grid:std::array::from_fn(|_|vec![]),used:0' : 'grid:vec![]')
+            .replace('GRID_PUSH', fixed ? 'self.grid[self.used]=a;self.used+=1' : 'self.grid.push(a)')
+            .replace('GRID_ALLOC', 'vec![0' + gridType + ';len]')
             .replace('STATE_FIELDS', states.map(([k, t]) => 'state_' + k + ':' + t + ',').join(''))
             .replace('STATE_INIT', states.map(([k]) => 'state_' + k + ':Default::default(),').join(''))
             .replace(
@@ -432,6 +534,18 @@ class WasmBackend {
             insertion: owner.body.start + 1,
             methods: [...table.values()].map((e) => e.entry.name),
             schema,
+            passes: {
+                precision,
+                lifetime,
+                fixed,
+                bytes,
+                tombstones,
+                cursors: counters.size,
+                gridType,
+                links: links.size,
+                affine: affine.size,
+                reverse: reverse.size,
+            },
             abi,
         };
     }

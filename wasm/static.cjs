@@ -98,3 +98,68 @@ function batchFactory(manifest) {
     };
 }
 module.exports = { StaticIR, batches, batchFactory };
+
+// Generate a fixed-arity JS loop alongside the Rust batch. The original class
+// supplies its own defaults and static constants, including the JS fallback.
+function javascriptBatches(manifest) {
+    return (
+        'export function createJS(Owner){return {' +
+        manifest.abi.exports
+            .map((s) => {
+                const names = s.signature.map((_, i) => 'a' + i);
+                const args = names.map(
+                    (a) => 'typeof ' + a + '==="number"||' + a + '===undefined?' + a + ':' + a + '[i]',
+                );
+                const specialized = names
+                    .flatMap((_, i) => {
+                        const count = i + 1;
+                        if (manifest.abi.defaults[s.name].slice(count).some((v) => v === null)) return [];
+                        const pattern = names
+                            .map((name, j) => (j < count ? name + ' instanceof Float64Array' : name + '===undefined'))
+                            .join('&&');
+                        return [
+                            'if(' +
+                                pattern +
+                                '){for(let i=0;i<out.length;i++)out[i]=Owner.' +
+                                s.name +
+                                '(' +
+                                names
+                                    .slice(0, count)
+                                    .map((a) => a + '[i]')
+                                    .join(',') +
+                                ');return out;}',
+                        ];
+                    })
+                    .join('');
+                return (
+                    s.name +
+                    '(out,' +
+                    names.join(',') +
+                    '){' +
+                    names
+                        .map(
+                            (a, i) =>
+                                'if(!(' +
+                                (manifest.abi.defaults[s.name][i] !== null ? a + '===undefined||' : '') +
+                                'typeof ' +
+                                a +
+                                '==="number"||(' +
+                                a +
+                                ' instanceof Float64Array&&' +
+                                a +
+                                '.length===out.length)))throw TypeError("Invalid batch input");',
+                        )
+                        .join('') +
+                    specialized +
+                    'for(let i=0;i<out.length;i++)out[i]=Owner.' +
+                    s.name +
+                    '(' +
+                    args.join(',') +
+                    ');return out;}'
+                );
+            })
+            .join(',') +
+        '}}'
+    );
+}
+module.exports.javascriptBatches = javascriptBatches;

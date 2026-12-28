@@ -10,7 +10,7 @@
 
 ### v0.4.0 슬라임 비교 기록
 
-[현재 버전의 비교 결과](portable.md)는 별도로 기록합니다.
+[현재 버전의 비교 결과](passes.md)는 별도로 기록합니다.
 
 `npm run verify:both`는 원본과 아래 다섯 경로에서 10만 유닛의 320틱을 실행합니다. 매 틱 출력 바이트, 개체 수, 진영별 수, 처치 수와 빈 슬롯 순서를 비교합니다. `npm run verify:large`와 `node lab/wasm-test.cjs --large`로 내부 필드도 별도 검증합니다.
 
