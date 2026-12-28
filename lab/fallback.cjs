@@ -9,8 +9,8 @@ try {
     for (const [content, args] of [
         [html, ['--off']],
         [html.replace('sourceC', 'renamedC'), []],
-        [html.replace('let revokeView;', 'let revokeView; /*changed*/'), []],
-        [html.replace('10만 대전', '10만 테스트'), []],
+        [html.replace('sourceB', 'renamedB'), []],
+        [html.replace('v0.2 ABC', 'other'), []],
     ]) {
         fs.writeFileSync(path.join(tmp, file), content);
         execFileSync(process.execPath, [path.resolve('build.cjs'), ...args], {
