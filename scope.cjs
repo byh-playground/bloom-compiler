@@ -7,7 +7,8 @@ const { requireShape: check } = require('./layout.cjs');
 // next token, never search source text for classes with an optimizable shape.
 function directives(source) {
     if (!source.includes('@bloom')) return null;
-    const markers = new Map();
+    const markers = new Map(),
+        annotations = new Map();
     const tree = parse(source, {
         ecmaVersion: 'latest',
         sourceType: 'module',
@@ -16,9 +17,17 @@ function directives(source) {
             const value = raw.trim().replace(/^\*\s*/, '');
             if (!/^@bloom\b/.test(value)) return;
             const match = /^@bloom\s+(entity|optimize)$/.exec(value);
-            if (!match) throw Error('Invalid @bloom directive');
+
             const at = end + source.slice(end).search(/\S|$/);
-            markers.set(at, match[1]);
+            if (match) {
+                if (match[1] === 'optimize' && annotations.get(_start) === 'output f32') {
+                    annotations.delete(_start);
+                    annotations.set(at, 'output f32');
+                }
+                markers.set(at, match[1]);
+            } else if (/^@bloom (i32|array i32|array f64|stack i32|host|defaults .+|output f32)$/.test(value))
+                annotations.set(at, value.slice(7));
+            else throw Error('Invalid @bloom directive');
         },
     });
     if (!markers.size) return null;
@@ -55,7 +64,17 @@ function directives(source) {
     const numericFallback = safety(tree);
     const isStatic = roots.values().next().value.static;
     if ([...roots].some((m) => m.static !== isStatic)) throw Error('Mixed @bloom targets');
-    return { tree, numericFallback, owner, entity, roots, isStatic, names: [...roots].map((m) => m.key.name) };
+    const contracts = require('./contracts.cjs').collect(annotations, owner, entity, roots);
+    return {
+        contracts,
+        tree,
+        numericFallback,
+        owner,
+        entity,
+        roots,
+        isStatic,
+        names: [...roots].map((m) => m.key.name),
+    };
 }
 
 // Traverse calls only from roots and pool initialization. Private storage

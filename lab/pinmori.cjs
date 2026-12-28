@@ -31,10 +31,7 @@ async function main() {
         (s, k) => s.replace('static ' + k + '(', '/** @bloom optimize */ static ' + k + '('),
         source,
     );
-    const { adapter, module } = build(annotated, path.join(__dirname, '../dist/motion'), {
-        className: 'ActorMotion',
-        kernels,
-    });
+    const { adapter, module } = build(annotated, path.join(__dirname, '../dist/motion'));
     const { createActorMotion, createJS, executionPlan } = await import(pathToFileURL(adapter));
     const size = 100000,
         wasm = createActorMotion(module, size, 6);

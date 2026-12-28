@@ -1,31 +1,30 @@
 const assert = require('node:assert/strict');
 const { selectBatches, selectWorld } = require('../wasm/select.cjs');
 const { WasmBackend } = require('../wasm/emit.cjs');
-const { example, options } = require('./slime.cjs');
-const { schema, passes } = new WasmBackend(options).generate(example);
+const { example } = require('./slime.cjs');
+const { schema, passes } = new WasmBackend().generate(example);
 assert.deepEqual(passes.bytes.sort(), ['cooldown', 'flash', 'kind']);
 assert.equal(schema.mass, 'f32');
 assert.equal(passes.cursors, 1);
 assert.equal(passes.reverse, 1);
 assert.equal(passes.links, 1);
 assert.equal(passes.affine, 2);
-assert.equal(new WasmBackend({ ...options, precision: false }).generate(example).schema.cooldown, 'f64');
+assert.equal(new WasmBackend({ precision: false }).generate(example).schema.cooldown, 'f64');
 assert.equal(
-    new WasmBackend(options).generate(example.replace('if (actor.flash) actor.flash--', 'actor.flash--')).schema.flash,
+    new WasmBackend().generate(example.replace('if (actor.flash) actor.flash--', 'actor.flash--')).schema.flash,
     'f64',
 );
 assert.equal(
-    new WasmBackend(options).generate(
+    new WasmBackend().generate(
         example.replace('actor.flash = this.#unit(j).flash = 4', 'actor.flash = this.#unit(j).flash = 301'),
     ).schema.flash,
     'f64',
 );
 assert.equal(
-    new WasmBackend(options).generate(example.replace('    spawn(t,', '    /** @bloom optimize */ spawn(t,')).schema
-        .kind,
+    new WasmBackend().generate(example.replace('    spawn(t,', '    /** @bloom optimize */ spawn(t,')).schema.kind,
     'f64',
 );
-assert.throws(() => new WasmBackend({ ...options, entryPoints: ['spawn'] }).generate(example), /unmarked/);
+assert.throws(() => new WasmBackend({ entryPoints: ['spawn'] }).generate(example), /unmarked/);
 let clock = 0;
 const config = { warmup: 1, samples: 5, now: () => clock };
 const call =

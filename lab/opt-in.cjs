@@ -5,10 +5,10 @@ const path = require('node:path');
 const { compile, ProgramIR } = require('../compiler.cjs');
 const { build } = require('../wasm/build.cjs');
 const { WasmBackend } = require('../wasm/emit.cjs');
-const { example, options } = require('./slime.cjs');
+const { example } = require('./slime.cjs');
 const entity = '/** @bloom entity */',
     opt = '/** @bloom optimize */';
-const plain = example.replaceAll(opt, '').replace(entity, '');
+const plain = example.replace(/\/\*\* @bloom .*?\*\//g, '');
 function untouched(src) {
     const r = compile(src, { enabled: true, storage: 'columns' });
     assert.equal(r.report.status, 'original');
@@ -27,11 +27,11 @@ for (const src of [
 ])
     untouched(src);
 assert.throws(() => new ProgramIR(plain), /@bloom/);
-assert.throws(() => new WasmBackend(options).generate(plain), /@bloom/);
+assert.throws(() => new WasmBackend().generate(plain), /@bloom/);
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'unmarked-'));
 try {
     fs.writeFileSync(path.join(dir, 'game.wasm'), 'old');
-    const skipped = build(plain, dir, options);
+    const skipped = build(plain, dir);
     assert.equal(skipped.module, null);
     assert.equal(fs.readFileSync(skipped.adapter, 'utf8'), plain);
     assert.deepEqual(fs.readdirSync(dir), ['game.mjs']);

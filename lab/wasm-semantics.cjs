@@ -46,7 +46,7 @@ module.exports = async function audit(dir) {
             'constructor(n){',
             'constructor(n){this.list=new Uint8Array(n);',
         ),
-        { arrays: ['list'] },
+        {},
         (o) => o.write(0, 256),
     );
     await run(
@@ -55,7 +55,7 @@ module.exports = async function audit(dir) {
             'constructor(n){',
             'constructor(n){this.list=new Float64Array(n);this.other=this.list.subarray(0);',
         ),
-        { arrays: ['list', 'other'] },
+        {},
         (o) => o.write(0, 42),
     );
     await run(
@@ -72,9 +72,9 @@ module.exports = async function audit(dir) {
         'grid',
         add('write(i,v){this.list[i]=v;return Math.max(0,this.list[i-1])}').replace(
             'constructor(n){',
-            'constructor(n){this.list=new Array(n).fill(0);',
+            'constructor(n){/** @bloom array f64 */ this.list=new Array(n).fill(0);',
         ),
-        { arrays: ['list'] },
+        {},
         (o) => o.write(0, 42),
     );
     await run('update', add('calc(i){this.#get(i++).size+=2;return i}'), {}, (o) => {
@@ -158,7 +158,7 @@ module.exports = async function audit(dir) {
         'constructor(n){',
         'constructor(n){const data=new Float64Array(n*2);this.list=data.subarray(0,n);this.other=data.subarray(n);',
     );
-    await run('disjoint', views, { arrays: ['list', 'other'] }, (o) => o.write(0, 42));
+    await run('disjoint', views, {}, (o) => o.write(0, 42));
     const scan = add(`scan(){
  let total=0,center=this.center,width=this.width;
  for(let row=center-width;row<=center+width;row+=width)
@@ -172,9 +172,9 @@ module.exports = async function audit(dir) {
  return total
 }`).replace(
         'constructor(n){',
-        'constructor(n){this.center=7;this.width=5;this.head=Array.from({length:15},(_,i)=>i);this.next=new Array(15).fill(-1);',
+        'constructor(n){/** @bloom i32 */this.center=7;/** @bloom i32 */this.width=5;/** @bloom array i32 */this.head=Array.from({length:15},(_,i)=>i);/** @bloom array i32 */this.next=new Array(15).fill(-1);',
     );
-    const opts = { arrays: ['head', 'next'], indexArrays: true, indexState: ['center', 'width'] };
+    const opts = {};
     const checked = scan.replace(
         'scan(){',
         'matches(i){return this.head[i]===0} /** @bloom optimize */ different(i){return this.next[i]!==-1} /** @bloom optimize */ scan(){',

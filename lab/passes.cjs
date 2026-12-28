@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const os = require('node:os');
-const { example, options } = require('./slime.cjs');
+const { example } = require('./slime.cjs');
 const { build } = require('../wasm/build.cjs');
 const { compile, ProgramIR } = require('../compiler.cjs');
 const { selectWorld } = require('../wasm/select.cjs');
@@ -51,7 +51,6 @@ async function main(dir) {
         if (process.argv.includes('--focus') && name !== 'both') continue;
         const dest = path.join(dir, name);
         const { manifest } = build(ir, dest, {
-            ...options,
             precision,
             lifetime,
         });

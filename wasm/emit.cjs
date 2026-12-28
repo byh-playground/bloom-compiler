@@ -24,10 +24,11 @@ class WasmBackend {
         const { source } = ir;
         if (ir.scope.numericFallback) throw Error('Unsupported unstable numeric intrinsic');
         const { owner } = ir.layout;
-        const inferred = (ir.arrays ?? []).map((a) => a.name).filter((k) => !this.options.stacks?.includes(k));
-        const arrays = [...new Set([...(this.options.arrays ?? []), ...inferred])];
-        const views = arrays.length > 0 && (inferred.length > 0 || !this.options.indexArrays);
-        const { table, id, abi } = analyze(ir, { ...this.options, arrays });
+        const options = require('../contracts.cjs').resolve(ir, this.options);
+        const inferred = (ir.arrays ?? []).map((a) => a.name).filter((k) => !options.stacks?.includes(k));
+        const arrays = [...new Set([...(options.arrays ?? []), ...inferred])];
+        const views = arrays.length > 0 && (inferred.length > 0 || !options.indexArrays);
+        const { table, id, abi } = analyze(ir, { ...options, arrays });
         if (views) abi.views = true;
         const fields = [...ir.fields.values()];
         const schema = Object.fromEntries(
@@ -41,24 +42,24 @@ class WasmBackend {
         if ((!fields.length && !ir.constants) || Object.values(schema).includes(undefined))
             throw Error('Unsupported WASM storage');
         const { bytes, tombstones, counters, lifetime, precision } = specialize(ir, schema, {
-            ...this.options,
-            entryPoints: this.options.entryPoints ?? ir.scope.names,
+            ...options,
+            entryPoints: options.entryPoints ?? ir.scope.names,
         });
         const { fixed, gridType, reverse, zeroExit, links, linkReads, ranges, indexOps, limits } = indexPlan(
             ir,
             table,
             abi,
             schema,
-            views ? { ...this.options, indexArrays: false } : this.options,
+            views ? { ...options, indexArrays: false } : options,
             precision,
             lifetime,
         );
         let windows = 0;
         const prefetched = new Map(),
-            enableWindows = lifetime && this.options.windows !== false;
+            enableWindows = lifetime && options.windows !== false;
         const narrow = new Set();
         let possible, integralReturn;
-        const infer = precision && gridType === 'i32' && this.options.indexFlow !== false;
+        const infer = precision && gridType === 'i32' && options.indexFlow !== false;
         // Follow the declared index contract only into pure address expressions
         // stored directly in an integer field and used for computed indexing.
         const addresses = new Set();

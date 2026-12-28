@@ -9,7 +9,7 @@ async function main() {
     const ir = new ProgramIR(source);
     const { code, report } = compile(ir);
     assert.equal(report.mode, 'columns');
-    const { module, adapter, manifest } = build(ir, path.join(__dirname, '../dist/orbit'), { outputs: { draw: 3 } });
+    const { module, adapter, manifest } = build(ir, path.join(__dirname, '../dist/orbit'));
     assert.deepEqual(manifest.ir, report.ir);
     const { createOrbit } = await import(pathToFileURL(adapter));
     const JS = new Function(code + ';return Orbit')();

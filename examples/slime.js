@@ -11,8 +11,11 @@ class Unit {
     cooldown = 0;
     flash = 0;
     marked = 0;
+    /** @bloom i32 */
     targetId = -1;
+    /** @bloom i32 */
     partnerId = -1;
+    /** @bloom i32 */
     cellId = 0;
     get canDivide() {
         return (this.kind === 1 || this.kind === 2) && this.mass >= 20;
@@ -38,17 +41,22 @@ class Battle {
     #unit(id) {
         return this.#units[id];
     }
+    /** @bloom defaults [null, 0, [0, 0, 0], 0] */
     constructor(n, stage, tech, kind) {
         this.n = n;
+        /** @bloom array i32 */
         this.tech = tech;
         this.kind = kind;
         this.stage = stage;
+        /** @bloom i32 */
         this.tick = 0;
         this.kills = 0;
         this.mx = this.my = 0;
         this.split = this.merge = false;
         this.absorb = false;
+        /** @bloom stack i32 */
         this.free = [];
+        /** @bloom i32 */
         this.count = 0;
         this.ally = this.enemy = 0;
         this.limit = 0;
@@ -57,11 +65,15 @@ class Battle {
             rows = Math.ceil(m / cols);
         this.w = Math.max(580, cols * 24 + 300);
         this.h = Math.max(344, rows * 11 + 120);
+        /** @bloom i32 */
         this.gw = Math.ceil(this.w / 16) + 4;
         this.gh = Math.ceil(this.h / 16) + 4;
+        /** @bloom array i32 */
         for (let k of ['a', 'e', 'food']) this[k] = new Array(this.gw * this.gh).fill(0);
+        /** @bloom i32 */
         this.cap = 2 * m + Math.ceil((n ? n * 10 : 0) / 10) + m * 2 + 2000;
         this.#units = new Array(this.cap).fill(null);
+        /** @bloom array i32 */
         this.next = new Array(this.cap).fill(0);
         this.spawn(1, this.w / 2 - (n ? 112 : 76), this.h / 2, 320 + tech[0] * 90);
         let seed = 1234;
@@ -83,8 +95,11 @@ class Battle {
             }
         }
         this.build();
+        /** @bloom array i32 */
         this.guard = new Array(this.a.length).fill(0);
+        /** @bloom array i32 */
         this.front = new Array(this.a.length).fill(0);
+        /** @bloom array i32 */
         this.queue = new Array(this.a.length).fill(0);
         this.field();
     }
@@ -218,6 +233,7 @@ class Battle {
             }
         }
     }
+    /** @bloom host */
     input(k, v) {
         if (k === 'move') {
             [this.mx, this.my] = v;
@@ -228,6 +244,7 @@ class Battle {
             if (v) {
                 this.merge = this.absorb = false;
                 this.divide();
+                /** @bloom i32 */
                 this.st = this.tick;
             }
         }
@@ -237,6 +254,7 @@ class Battle {
             if (v) {
                 this.split = false;
                 this.join();
+                /** @bloom i32 */
                 this.mt = this.tick;
             }
         }
@@ -433,6 +451,7 @@ class Battle {
             actor.y = Math.fround(Math.max(4, Math.min(this.h - 4, actor.y + actor.velocityY)));
         }
     }
+    /** @bloom output f32 */
     /** @bloom optimize */
     pack(p) {
         let k = 0;

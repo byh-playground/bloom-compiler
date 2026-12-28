@@ -65,6 +65,7 @@ class Orbit {
             }
         }
     }
+    /** @bloom output f32 */
     /** @bloom optimize */
     draw(buffer) {
         let p = 0;

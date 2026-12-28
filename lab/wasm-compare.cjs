@@ -4,7 +4,7 @@ const assert = require('node:assert/strict'),
     os = require('node:os'),
     path = require('node:path'),
     { pathToFileURL } = require('node:url');
-const { example, options } = require('./slime.cjs'),
+const { example } = require('./slime.cjs'),
     input = require('./replay.cjs');
 if (!process.env.BLOOM_BASELINE) throw Error('Set BLOOM_BASELINE to a baseline checkout');
 // With a third checkout compare three WASM revisions in the same process.
@@ -17,7 +17,13 @@ const builders = [
 async function compare(dir, name, source, opts, n, width) {
     const make = [];
     for (const [i, b] of builders.entries()) {
-        const compiled = b.build(source, path.join(dir, name + i), opts);
+        const base = [...(reference ? [reference] : []), process.env.BLOOM_BASELINE][i];
+        const prior = base && name === 'Battle' ? require(path.resolve(base, 'lab/slime.cjs')) : null;
+        const compiled = b.build(
+            prior?.example ?? source,
+            path.join(dir, name + i),
+            base ? (prior?.options ?? opts) : undefined,
+        );
         const create = (await import(pathToFileURL(compiled.adapter)))['create' + name];
         if (i === 0 && !reference) make.push(() => create(null, n));
         make.push(() => create(compiled.module, n));
@@ -74,7 +80,7 @@ async function compare(dir, name, source, opts, n, width) {
     );
 }
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'compare-'));
-compare(dir, 'Battle', example, options, 50000, 6)
+compare(dir, 'Battle', example, undefined, 50000, 6)
     .then(() =>
         compare(
             dir,
