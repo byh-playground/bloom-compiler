@@ -118,7 +118,7 @@ function specialize(ir, schema, options) {
 function indexPlan(ir, table, abi, schema, options, precision, lifetime) {
     // A declared index table has integral elements. Keep configuration
     // vectors at f64 unless the complete array ABI is integral.
-    const integral = precision && options.indexArrays === true && abi.arrays.length > 0;
+    const integral = precision && abi.dense.length > 0;
     if (precision) {
         for (const name of options.indexFields ?? []) {
             if (!Object.hasOwn(schema, name) || ir.fields.get(name).storage.type !== 'Int32Array')
@@ -130,7 +130,7 @@ function indexPlan(ir, table, abi, schema, options, precision, lifetime) {
             abi.state[name] = 'i32';
         }
     }
-    const fixed = lifetime && abi.arrays.length > 0;
+    const fixed = lifetime && abi.dense.length > 0;
     const gridType = integral ? 'i32' : 'f64';
     const reverse = new Set(),
         zeroExit = new Set();
@@ -193,7 +193,7 @@ function indexPlan(ir, table, abi, schema, options, precision, lifetime) {
                 )
                     reverse.add(d);
             });
-    const loops = analyzeLoops(integral ? table.values() : [], ir, abi, schema);
+    const loops = analyzeLoops(integral ? table.values() : [], ir, abi, schema, options.denseRead);
     if (integral)
         for (const spec of table.values()) {
             const { entry } = spec;

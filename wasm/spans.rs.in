@@ -1,0 +1,26 @@
+#[derive(Clone, Copy)]
+struct Span {
+    storage: usize,
+    offset: usize,
+    len: usize,
+    identity: usize,
+}
+impl World {
+    #[no_mangle]
+    extern "C" fn allocate_bytes(&mut self, bytes: usize) -> usize {
+        let mut data = vec![0u8; bytes + 7];
+        let ptr = data.as_mut_ptr() as usize;
+        self.storage.push(data);
+        (ptr + 7) & !7
+    }
+    #[no_mangle]
+    extern "C" fn bind_span(&mut self, storage: usize, offset: usize, len: usize, identity: usize) {
+        let pad = (8 - (self.storage[storage].as_ptr() as usize & 7)) & 7;
+        self.spans.push(Span {
+            storage,
+            offset: offset + pad,
+            len,
+            identity,
+        });
+    }
+}

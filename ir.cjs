@@ -158,7 +158,7 @@ class ProgramIR {
     bindMemory(owner) {
         const c = this.scope.contracts;
         const names = [...new Set([...(c.arrays ?? []), ...this.arrays.map((a) => a.name)])];
-        return bindMemory(owner, names, c.arrayTypes);
+        return bindMemory(owner, names, c.arrayTypes, Object.fromEntries(this.arrays.map((v) => [v.name, v.type])));
     }
     describe() {
         return {

@@ -72,7 +72,7 @@ function build(input, dir, options = {}, name = 'game') {
               JSON.stringify(manifest) +
               ',' +
               rowCopier(manifest.schema) +
-              (manifest.abi.views ? ',' + require('../memory.cjs').bindMemory.toString() : '') +
+              (manifest.abi.spans.length ? ',' + require('../memory.cjs').bindMemory.toString() : '') +
               ');\n') +
             '\nexport const executionPlan=' +
             JSON.stringify(manifest.plan) +

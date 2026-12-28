@@ -51,17 +51,26 @@ async function run(dir) {
         previousWasm: old.make,
         optInWasm: current.make,
     };
-    if (process.argv.includes('--mixed')) {
+    const pair = process.argv.includes('--pair');
+    if (pair || process.argv.includes('--mixed')) {
         // Exercise the view path separately. The two primary builds still use identical files.
         const mixed = example.replace('@bloom array i32', '@bloom array f64');
         assert.equal(strip(mixed), strip(original));
+        engines.previousMixedWasm = (
+            await wasm(require(path.join(root, 'wasm/build.cjs')), mixed, path.join(dir, 'previous-mixed'))
+        ).make;
         const test = await wasm(require('../wasm/build.cjs'), mixed, path.join(dir, 'mixed'));
         const probe = test.make(10);
         assert(probe.tech instanceof Float64Array && probe.next instanceof Int32Array);
         engines.mixedWasm = test.make;
     }
+    if (pair) {
+        for (const name of Object.keys(engines)) {
+            if (name !== 'optInWasm' && name !== 'mixedWasm') delete engines[name];
+        }
+    }
     const times = Object.keys(engines).map(() => []);
-    for (let r = 0; r < 3; r++) {
+    for (let r = 0; r < (pair ? 5 : 3); r++) {
         global.gc?.();
         const states = Object.values(engines).map((make) => {
             const g = make(50000);

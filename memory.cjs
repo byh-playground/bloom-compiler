@@ -1,7 +1,6 @@
 'use strict';
 const { walk } = require('./ast.cjs');
-// Constructor syntax supplies hints only. The actual owner decides the storage,
-// offsets and lengths, including views formed by branches and local aliases.
+// Element formats are static. Only byte ranges and object identities are bound later.
 function arrayMemory(owner, selected) {
     const locals = new Map(),
         fields = new Map(),
@@ -13,8 +12,18 @@ function arrayMemory(owner, selected) {
         n.property.type === 'Identifier'
             ? n.property.name
             : undefined;
+    function merge(a, b, node) {
+        if (!a && !b) return;
+        if (a?.type !== b?.type) return { type: 'ambiguous', storage: node.start };
+        return a;
+    }
+    function assign(map, key, expr, node) {
+        const value = describe(expr);
+        map.set(key, map.has(key) ? merge(map.get(key), value, node) : value);
+    }
     function describe(n) {
         if (!n) return;
+        if (n.type === 'ConditionalExpression') return merge(describe(n.consequent), describe(n.alternate), n);
         if (n.type === 'Identifier') return locals.get(n.name);
         if (field(n)) return fields.get(field(n));
         if (
@@ -36,12 +45,15 @@ function arrayMemory(owner, selected) {
             return describe(n.callee.object);
     }
     for (const m of owner.body.body) {
-        if (m.type === 'PropertyDefinition' && m.key.type === 'Identifier') fields.set(m.key.name, describe(m.value));
+        if (m.type === 'PropertyDefinition' && m.key.type === 'Identifier')
+            m.value && assign(fields, m.key.name, m.value, m);
         if (m.type !== 'MethodDefinition' || !selected.has(m)) continue;
         walk(m.value.body, (n) => {
             if (m.kind === 'constructor') {
-                if (n.type === 'VariableDeclarator') locals.set(n.id.name, describe(n.init));
-                if (n.type === 'AssignmentExpression' && field(n.left)) fields.set(field(n.left), describe(n.right));
+                if (n.type === 'VariableDeclarator' && n.init) assign(locals, n.id.name, n.init, n);
+                if (n.type === 'AssignmentExpression' && field(n.left)) assign(fields, field(n.left), n.right, n);
+                if (n.type === 'AssignmentExpression' && n.left.type === 'Identifier')
+                    assign(locals, n.left.name, n.right, n);
             } else if (field(n)) used.add(field(n));
         });
     }
@@ -51,18 +63,7 @@ function arrayMemory(owner, selected) {
 }
 // This function is also serialized into standalone adapters. One region per
 // backing buffer, one identity per view object. Never copy unrelated bytes.
-function bindMemory(owner, names, arrayTypes = {}) {
-    const kinds = [
-        'Int8Array',
-        'Uint8Array',
-        'Uint8ClampedArray',
-        'Int16Array',
-        'Uint16Array',
-        'Int32Array',
-        'Uint32Array',
-        'Float32Array',
-        'Float64Array',
-    ];
+function bindMemory(owner, names, arrayTypes = {}, formats = {}) {
     const regions = [],
         views = [],
         buffers = new Map(),
@@ -72,7 +73,9 @@ function bindMemory(owner, names, arrayTypes = {}) {
         const plain = Array.isArray(value);
         const declared = Object.hasOwn(arrayTypes, name) ? arrayTypes[name] : null;
         const expected = declared === 'i32' ? 'Int32Array' : 'Float64Array';
-        const type = plain ? expected : value?.constructor?.name;
+        const type = formats[name] ?? (declared ? expected : null);
+        if (!type) return null;
+        if (plain && ((!declared && formats[name]) || (declared && type !== expected))) return null;
         if (declared && type !== expected) return null;
         if (objects.has(value) && views[objects.get(value)].type !== type) return null;
         if (
@@ -81,7 +84,6 @@ function bindMemory(owner, names, arrayTypes = {}) {
                 !(value.buffer instanceof ArrayBuffer) ||
                 value.buffer.resizable ||
                 value.buffer.detached ||
-                !kinds.includes(type) ||
                 value.constructor !== globalThis[type])
         )
             return null;
@@ -109,7 +111,7 @@ function bindMemory(owner, names, arrayTypes = {}) {
         views.push({
             name,
             type,
-            kind: kinds.indexOf(type),
+
             storage,
             offset,
             length: value.length,

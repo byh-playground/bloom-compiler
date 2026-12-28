@@ -48,13 +48,14 @@ function boundedCounter(d, p, parents) {
 }
 // Only signed index bindings may drive narrowed arithmetic. The declared
 // index contract includes endpoints, intermediate values and the final step.
-function analyzeLoops(entries, ir, abi, schema) {
+function analyzeLoops(entries, ir, abi, schema, denseRead) {
     const ranges = new Map(),
         links = new Set(),
         linkReads = new Set(),
         indexOps = new Set(),
         limits = new Set();
-    for (const { entry } of entries) {
+    for (const tableEntry of entries) {
+        const { entry } = tableEntry;
         const body = entry.node.value.body;
         const names = new Set(),
             unsafe = new Set(entry.node.value.params.map((p) => (p.left ?? p).name)),
@@ -109,6 +110,9 @@ function analyzeLoops(entries, ir, abi, schema) {
                 u.operator === '=' &&
                 u.left.name === key &&
                 u.right.computed &&
+                !tableEntry.shared &&
+                denseRead(tableEntry, a) &&
+                denseRead(tableEntry, u.right) &&
                 guarded(t, key) &&
                 everyNode(t, (v) => writes(v) !== key)
             ) {
