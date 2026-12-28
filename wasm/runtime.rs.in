@@ -18,6 +18,28 @@ macro_rules! layout {
     }
 }
 layout!(LAYOUT_COLUMNS);
+// JS ToInt32 truncates toward zero and keeps the low 32 bits. Rust saturates.
+#[inline]
+fn to_int32(x: f64) -> i32 {
+    if x >= -2147483648.0 && x < 2147483648.0 { return x as i32; }
+    ((x % 4294967296.0) as i64) as i32
+}
+// Preserve JS NaN propagation and signed zero on ties.
+#[inline]
+fn js_min(a:f64,b:f64)->f64 {
+    if a.is_nan() || b.is_nan() { return -f64::NAN; }
+    if a < b || (a == b && a.is_sign_negative()) { a } else { b }
+}
+#[inline]
+fn js_max(a:f64,b:f64)->f64 {
+    if a.is_nan() || b.is_nan() { return -f64::NAN; }
+    if a > b || (a == b && a.is_sign_positive()) { a } else { b }
+}
+#[inline]
+fn grid_index(x:f64)->usize {
+    let i=x as usize;
+    if i as f64 == x {i} else {usize::MAX}
+}
 fn sq(x: f64) -> f64 { x*x }
 fn truth(x:f64)->bool {x!=0.0 && !x.is_nan()}
 struct World {

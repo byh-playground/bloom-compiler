@@ -1,13 +1,16 @@
 const { walk } = require('../ast.cjs');
-function resultType(n) {
+function resultType(n, resolve) {
     if (!n) return '()';
+    const known = resolve(n);
+    if (known) return known;
     if (n.type === 'LogicalExpression') {
-        if (resultType(n.left) !== 'bool' || resultType(n.right) !== 'bool') throw Error('Unsupported logical value');
+        if (resultType(n.left, resolve) !== 'bool' || resultType(n.right, resolve) !== 'bool')
+            throw Error('Unsupported logical value');
         return 'bool';
     }
     if (n.type === 'ConditionalExpression') {
-        const t = resultType(n.consequent);
-        if (t !== resultType(n.alternate)) throw Error('Unsupported mixed return');
+        const t = resultType(n.consequent, resolve);
+        if (t !== resultType(n.alternate, resolve)) throw Error('Unsupported mixed return');
         return t;
     }
     return typeof n.value === 'boolean' || ['!', '===', '!==', '==', '!=', '>', '<', '>=', '<='].includes(n.operator)
@@ -64,12 +67,10 @@ function analyze(
         const signature = params.map((k, i) =>
             output ? 'buffer' : typeof n.value.params[i].right?.value === 'boolean' ? 'bool' : 'f64',
         );
-        let result;
+        const returns = [];
         walk(n.value.body, (v, p) => {
             if (v.type === 'ReturnStatement') {
-                const t = resultType(v.argument);
-                if (result && result !== t) throw Error('Unsupported mixed return');
-                result = t;
+                returns.push(v.argument);
             }
             if (v.type !== 'MemberExpression') return;
             const pos = params.indexOf(v.object.name);
@@ -94,7 +95,7 @@ function analyze(
                 if (typeof value?.value === 'boolean') state.set(k, 'bool');
             }
         });
-        const spec = { key, params, signature, result: result ?? '()', output, entry: m };
+        const spec = { key, params, signature, returns, result: returns.length ? 'f64' : '()', output, entry: m };
         table.set(key, spec);
     }
     // Boolean state can be initialized exclusively by the constructor.
@@ -109,6 +110,53 @@ function analyze(
                 )
                     state.set(v.left.property.name, 'bool');
             });
+    // Resolve the return ABI after constructor state has been classified.
+    // Resolve lexical bindings in their own block, not by a global name match.
+    const complete = new Set(),
+        visiting = new Set();
+    function infer(s) {
+        if (complete.has(s) || visiting.has(s)) return s.result;
+        visiting.add(s);
+        const parents = s.entry.parents,
+            resolving = new Set();
+        function resolve(n) {
+            if (n.type === 'Identifier') {
+                for (let p = parents?.get(n); p; p = parents.get(p)) {
+                    if (p.type !== 'BlockStatement') continue;
+                    for (const decl of p.body) {
+                        if (decl.start >= n.start) break;
+                        if (decl.type !== 'VariableDeclaration') continue;
+                        const local = decl.declarations.find((d) => d.id.name === n.name);
+                        if (!local?.init) continue;
+                        if (resolving.has(local)) throw Error('Unsupported cyclic return');
+                        resolving.add(local);
+                        const t = resultType(local.init, resolve);
+                        resolving.delete(local);
+                        return t;
+                    }
+                }
+                if (s.signature[s.params.indexOf(n.name)] === 'bool') return 'bool';
+            }
+            if (
+                n.type === 'MemberExpression' &&
+                n.object.type === 'ThisExpression' &&
+                !s.entry.entity &&
+                state.get(n.property.name) === 'bool'
+            )
+                return 'bool';
+            if (n.type === 'CallExpression' && n.callee.object?.type === 'ThisExpression') {
+                const target = table.get(id(s.entry.entity, n.callee.property.name));
+                if (target && infer(target) === 'bool') return 'bool';
+            }
+        }
+        const results = new Set(s.returns.map((n) => resultType(n, resolve)));
+        if (results.size > 1) throw Error('Unsupported mixed return');
+        s.result = results.values().next().value ?? '()';
+        visiting.delete(s);
+        complete.add(s);
+        return s.result;
+    }
+    for (const s of table.values()) infer(s);
     const exposed = [...arrays, ...stacks, ...state.keys(), ...entries.filter((e) => !e.entity).map((e) => e.name)];
     if (
         new Set(exposed).size !== exposed.length ||

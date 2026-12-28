@@ -17,7 +17,7 @@ function factory(Owner, manifest, copyRows) {
         if (
             abi.arrays.some(
                 (k) =>
-                    (!Array.isArray(initial[k]) && !ArrayBuffer.isView(initial[k])) ||
+                    (!Array.isArray(initial[k]) && !(initial[k] instanceof types[manifest.passes.gridType])) ||
                     !initial[k].every(
                         (v) => typeof v === 'number' && (manifest.passes.gridType !== 'i32' || Object.is(v | 0, v)),
                     ),
@@ -30,7 +30,27 @@ function factory(Owner, manifest, copyRows) {
             )
         )
             return initial;
-        if (new Set(abi.arrays.map((k) => initial[k])).size !== abi.arrays.length) return initial;
+        // Independent copies cannot emulate overlapping views, or the rounding
+        // and wraparound of a different typed-array element type.
+        const seen = new Set(),
+            views = [];
+        for (const name of [...abi.arrays, ...abi.stacks]) {
+            const v = initial[name];
+            if (seen.has(v)) return initial;
+            seen.add(v);
+            if (!ArrayBuffer.isView(v)) continue;
+            if (v.constructor !== types[manifest.passes.gridType]) return initial;
+            if (
+                views.some(
+                    (a) =>
+                        a.buffer === v.buffer &&
+                        a.byteOffset < v.byteOffset + v.byteLength &&
+                        v.byteOffset < a.byteOffset + a.byteLength,
+                )
+            )
+                return initial;
+            views.push(v);
+        }
         const m = new WebAssembly.Instance(module, { env: Math }).exports;
         const width = Math.max(0, ...abi.exports.map((s) => s.output || 0));
         if (width * cap > 2147483647) return initial;

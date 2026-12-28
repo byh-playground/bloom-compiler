@@ -1,11 +1,21 @@
 const { walk } = require('../ast.cjs');
-// Recognize a read-only affine 3x3 walk over signed linked-list heads.
-// The window may be prefetched only when later probes cannot see writes.
-function windowPlan(n, ir, affine, links, locals) {
+// Expand small, read-only rectangles in source order. Larger or dynamic
+// walks retain the original loops. Bound code size independently of the game.
+function offsets(range, base) {
+    const { lower, upper, step, inclusive } = range;
+    if ([lower, upper, step].some((v) => v.base !== base) || !step.scale) return;
+    const values = [];
+    for (let i = -lower.scale; i < upper.scale + Number(inclusive); i += step.scale) {
+        if (values.length >= 25) return;
+        values.push(i);
+    }
+    return values.length ? values : undefined;
+}
+function windowPlan(n, ir, ranges, links, locals) {
     const col = n.body;
     const row = n.init?.declarations?.[0],
         k = col?.init?.declarations?.[0];
-    if (!affine.has(row) || !affine.has(k) || col.body?.type !== 'BlockStatement') return;
+    if (!ranges.has(row) || !ranges.has(k) || col.body?.type !== 'BlockStatement') return;
     if (
         n.init.kind !== 'let' ||
         col.init.kind !== 'let' ||
@@ -13,26 +23,27 @@ function windowPlan(n, ir, affine, links, locals) {
         k.init?.left?.name !== row.id.name
     )
         return;
-    const [counter, loop] = col.body.body;
+    const loop = col.body.body.at(-1);
     if (
-        col.body.body.length !== 2 ||
-        counter?.kind !== 'let' ||
-        counter.declarations.length !== 1 ||
-        counter.declarations[0].init?.value !== 0 ||
-        loop?.type !== 'ForStatement'
+        loop?.type !== 'ForStatement' ||
+        !col.body.body
+            .slice(0, -1)
+            .every((s) => ['let', 'const'].includes(s.kind) && s.declarations.every((d) => d.init?.type === 'Literal'))
     )
         return;
     const j = loop.init?.declarations?.[0];
     if (!links.has(j) || j.init.property.name !== k.id.name || j.init.object.type !== 'Identifier') return;
+    // An all-negative window skips every guard. A preceding side effect
+    // (even a counter update) must therefore disable this shortcut.
+    let guard = loop.test;
+    while (guard.operator === '&&') guard = guard.left;
+    if (guard.operator !== '>=' || guard.left.name !== j.id.name || guard.right.value !== 0) return;
     const center = row.init.left.name,
-        stride = row.init.right.name;
-    if (
-        !center ||
-        !stride ||
-        n.test.right.operator !== '+' ||
-        n.test.right.left?.name !== center ||
-        n.test.right.right?.name !== stride
-    )
+        stride = ranges.get(row).step.base;
+    if (!stride) return;
+    const rows = offsets(ranges.get(row), stride),
+        cols = offsets(ranges.get(k), undefined);
+    if (!rows || !cols || rows.length * cols.length > 25 || Math.max(...rows.map(Math.abs), ...cols.map(Math.abs)) > 25)
         return;
     const grid = j.init.object.name;
     if (locals.get(grid)?.t !== 'grid' || locals.get(center)?.t !== 'i32' || locals.get(stride)?.t !== 'i32') return;
@@ -48,10 +59,22 @@ function windowPlan(n, ir, affine, links, locals) {
         if (target && (target.type !== 'Identifier' || reserved.has(target.name))) safe = false;
     });
     if (!safe) return;
-    return { head: j.init, grid: locals.get(grid).x, center: locals.get(center).x, stride: locals.get(stride).x };
+    return {
+        rows,
+        cols,
+        head: j.init,
+        grid: locals.get(grid).x,
+        center: locals.get(center).x,
+        stride: locals.get(stride).x,
+    };
 }
 function renderWindow(plan, inner, slow) {
-    const values = ['c-w-1', 'c-w', 'c-w+1', 'c-1', 'c', 'c+1', 'c+w-1', 'c+w', 'c+w+1'].map((i) => 'cells[' + i + ']');
+    const { rows, cols } = plan;
+    const delta = (v, unit) =>
+        v === 0 ? '' : (v > 0 ? '+' : '-') + (unit && Math.abs(v) === 1 ? '' : Math.abs(v) + (unit ? '*' : '')) + unit;
+    const values = rows.flatMap((r) => cols.map((c) => 'cells[c' + delta(r, 'w') + delta(c, '') + ']'));
+    const before = Math.max(0, -rows[0]) + '*w+' + Math.max(0, -cols[0]);
+    const after = Math.max(0, rows.at(-1)) + '*w+' + Math.max(0, cols.at(-1));
     // The bitwise AND has a negative sign precisely when every head is empty.
     // Borders retain the checked lookup semantics, including negative indices.
     return (
@@ -62,7 +85,11 @@ function renderWindow(plan, inner, slow) {
         ' as usize;let c=' +
         plan.center +
         ' as usize;' +
-        'if w>0 && c>w && c<cells.len() && c+w+1<cells.len(){if (' +
+        'if w>0 && w<=usize::MAX/64 && c<cells.len() && c>=' +
+        before +
+        ' && c+' +
+        after +
+        '<cells.len(){if (' +
         values.join('&') +
         ')>=0 {for head in [' +
         values.join(',') +

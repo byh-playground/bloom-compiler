@@ -1,3 +1,4 @@
+const { analyzeLoops } = require('./loops.cjs');
 const { bounds, fits } = require('../ranges.cjs');
 const { walk } = require('../ast.cjs');
 
@@ -193,132 +194,10 @@ function indexPlan(ir, table, abi, schema, options, precision, lifetime) {
                 )
                     reverse.add(d);
             });
-    const links = new Set(),
-        linkReads = new Set(),
-        affine = new Set();
-    if (integral)
-        for (const { entry } of table.values())
-            walk(entry.node.value.body, (n) => {
-                if (
-                    n.type !== 'ForStatement' ||
-                    n.init?.kind !== 'let' ||
-                    n.init.declarations.length !== 1 ||
-                    n.update?.operator !== '++'
-                )
-                    return;
-                const d = n.init.declarations[0],
-                    key = d.id.name;
-                if (
-                    !key ||
-                    n.update.argument.name !== key ||
-                    d.init?.operator !== '-' ||
-                    d.init.right?.value !== 1 ||
-                    !d.init.left.name ||
-                    n.test?.operator !== '<=' ||
-                    n.test.left.name !== key ||
-                    n.test.right.operator !== '+' ||
-                    n.test.right.left?.name !== d.init.left.name ||
-                    n.test.right.right.value !== 1
-                )
-                    return;
-                let used = false,
-                    stable = true;
-                walk(n.body, (v) => {
-                    if (v.computed && v.property?.name === key) used = true;
-                    if (
-                        (v.type === 'AssignmentExpression' && [key, d.init.left.name].includes(v.left.name)) ||
-                        (v.type === 'UpdateExpression' && [key, d.init.left.name].includes(v.argument.name))
-                    )
-                        stable = false;
-                });
-                if (used && stable) {
-                    affine.add(d);
-                    // The surrounding row loop shares the same signed index contract.
-                    for (let q = entry.parents.get(n); q; q = entry.parents.get(q)) {
-                        if (q.type !== 'ForStatement') continue;
-                        const row = q.init?.declarations?.[0];
-                        if (
-                            q.init?.declarations?.length === 1 &&
-                            row?.id?.name === d.init.left.name &&
-                            q.update?.operator === '+=' &&
-                            q.update.left.name === row.id.name &&
-                            q.test?.operator === '<=' &&
-                            q.test.left.name === row.id.name &&
-                            row.init?.operator === '-' &&
-                            row.init.right?.name === q.update.right.name &&
-                            q.update.right.name
-                        )
-                            affine.add(row);
-                        break;
-                    }
-                }
-            });
-    if (integral)
-        for (const { entry } of table.values())
-            walk(entry.node.value.body, (n) => {
-                // for(let j=a[k]; j>=0 && ...; j=b[j]): both undefined and
-                // a negative end marker exit before the body can observe j.
-                if (n.type !== 'ForStatement' || n.init?.kind !== 'let' || n.init.declarations.length !== 1) return;
-                const d = n.init.declarations[0],
-                    test = n.test?.operator === '&&' ? n.test.left : n.test;
-                if (
-                    !d.id.name ||
-                    !d.init?.computed ||
-                    test?.operator !== '>=' ||
-                    test.left.name !== d.id.name ||
-                    test.right.value !== 0 ||
-                    n.update?.operator !== '=' ||
-                    n.update.left.name !== d.id.name ||
-                    !n.update.right.computed
-                )
-                    return;
-                let stable = true;
-                for (const e of [n.body, n.test])
-                    walk(e, (v) => {
-                        if (
-                            (v.left?.name === d.id.name && v.type === 'AssignmentExpression') ||
-                            (v.type === 'UpdateExpression' && v.argument.name === d.id.name)
-                        )
-                            stable = false;
-                    });
-                if (stable) {
-                    links.add(d);
-                    linkReads.add(d.init);
-                    linkReads.add(n.update.right);
-                }
-            });
-    const indexOps = new Set(),
-        limits = new Set();
+    const loops = analyzeLoops(integral ? table.values() : [], ir, abi, schema);
     if (integral)
         for (const spec of table.values()) {
             const { entry } = spec;
-            walk(entry.node.value.body, (n, p) => {
-                if (n.type === 'ForStatement' && affine.has(n.init?.declarations?.[0])) {
-                    indexOps.add(n.init.declarations[0].init);
-                    indexOps.add(n.test.right);
-                    indexOps.add(n.update);
-                }
-                if (n.type === 'VariableDeclarator' && n.init?.value === 0 && p.declarations.length === 1) {
-                    const body = entry.parents.get(p);
-                    if (body?.type !== 'BlockStatement') return;
-                    const loop = body.body[body.body.indexOf(p) + 1];
-                    const cond = loop?.test?.right;
-                    if (
-                        loop?.type !== 'ForStatement' ||
-                        cond?.operator !== '<' ||
-                        cond.left.operator !== '++' ||
-                        cond.left.argument.name !== n.id.name ||
-                        !Number.isInteger(cond.right.value) ||
-                        cond.right.value >= 2147483646
-                    )
-                        return;
-                    let reads = 0;
-                    walk(body, (v) => {
-                        if (v.type === 'Identifier' && v.name === n.id.name) reads++;
-                    });
-                    if (reads === 2) limits.add(n);
-                }
-            });
             if (abi.exports.some((s) => s.key === spec.key)) continue;
             const first = entry.node.value.body.body[0];
             if (first?.type !== 'VariableDeclaration') continue;
@@ -340,6 +219,6 @@ function indexPlan(ir, table, abi, schema, options, precision, lifetime) {
                 }
             }
         }
-    return { fixed, gridType, reverse, zeroExit, links, linkReads, affine, indexOps, limits };
+    return { fixed, gridType, reverse, zeroExit, ...loops };
 }
 module.exports = { specialize, indexPlan };
