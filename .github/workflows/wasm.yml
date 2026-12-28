@@ -3,7 +3,7 @@ on: [push, pull_request]
 permissions:
     contents: read
 jobs:
-    slime:
+    portability:
         runs-on: ubuntu-latest
         timeout-minutes: 8
         steps:
@@ -15,5 +15,7 @@ jobs:
             - run: npm ci --ignore-scripts
             - run: rustup target add wasm32-unknown-unknown
             - run: rustup component add rustfmt
-            - run: node wasm/test.cjs --large
+            - run: node lab/wasm-test.cjs --large
             - run: node lab/backends.cjs
+            - run: node lab/orbit.cjs
+            - run: node lab/portable.cjs

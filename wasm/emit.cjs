@@ -3,120 +3,128 @@ const fs = require('node:fs'),
     path = require('node:path');
 const { ProgramIR } = require('../ir.cjs');
 const storageTypes = { Float32Array: 'f32', Float64Array: 'f64', Uint8Array: 'u8', Int32Array: 'i32' };
-const grids = ['a', 'e', 'food', 'front', 'guard', 'queue'];
-const battleArgs = {
-    field: [],
-    mapTargets: ['grid', 'grid'],
-    spawn: ['i32', 'f64', 'f64', 'f64'],
-    erase: ['i32'],
-    build: [],
-    near: ['i32', 'grid', 'f64', 'bool'],
-    divide: [],
-    cancelPairs: [],
-    join: [],
-    input: ['i32', 'bool'],
-    step: [],
-    pack: [],
-};
-const battleResults = { near: 'i32', spawn: 'i32', pack: 'i32' };
+const { StaticIR, batches } = require('./static.cjs');
+const { walk } = require('../ast.cjs');
+const { analyze } = require('./abi.cjs');
 const obj = (x, t = 'i32') => ({ x, t });
 
-// A closed, trusted example. Specialize the two-army benchmark only.
-class SlimeBackend {
+class WasmBackend {
+    constructor(options = {}) {
+        this.options = options;
+    }
     generate(input) {
-        const ir = input instanceof ProgramIR ? input : new ProgramIR(input);
-        const { tree, source } = ir;
-        const { entity: unit, owner } = ir.layout;
-        const schema = Object.fromEntries([...ir.fields].map(([name, f]) => [name, storageTypes[f.storage.type]]));
-        if (schema.next || Object.values(schema).includes(undefined) || !schema.x || !schema.kind)
-            throw Error('Unsupported WASM storage');
-        schema.next = 'i32';
-        if (tree.body.length !== 2 || unit.id?.name !== 'Unit' || owner.id?.name !== 'Battle')
-            throw Error('Expected Unit and Battle');
-        const entries = [...ir.methods.values()];
-        const methods = entries.filter((m) => !m.entity).map((m) => m.node);
+        const ir =
+            input instanceof ProgramIR || input instanceof StaticIR
+                ? input
+                : this.options.kernels
+                  ? new StaticIR(input, this.options)
+                  : new ProgramIR(input);
+        const { source } = ir;
+        const { owner } = ir.layout;
+        const { table, id, abi } = analyze(ir, this.options);
         const fields = [...ir.fields.values()];
-        const helpers = entries.filter((m) => m.entity).map((m) => m.node);
-        const unitArgs = { canDivide: [], releaseMass: [], feedOn: ['slot', 'f64'], absorb: ['slot'] };
-        const unitResult = { canDivide: 'bool', releaseMass: 'f64' };
-        const expected = Object.keys(schema).slice(0, -1);
-        if (helpers.map((m) => m.key.name).join() !== Object.keys(unitArgs).join())
-            throw Error('Unsupported Unit layout');
-        const signatures = { ...battleArgs, ...unitArgs },
-            results = { ...battleResults, ...unitResult };
+        const schema = Object.fromEntries(
+            fields.map((f) => [
+                f.name,
+                f.storage.type !== 'Array' && (f.storage.unknownWrites || f.evidence.updates.size)
+                    ? 'f64'
+                    : storageTypes[f.storage.type],
+            ]),
+        );
+        if ((!fields.length && !ir.constants) || Object.values(schema).includes(undefined))
+            throw Error('Unsupported WASM storage');
         const text = (n) => source.slice(n.start, n.end);
         const fail = (n) => {
             throw Error('Unsupported ' + text(n));
         };
         const ident = (s) => 'js_' + s.replaceAll('$', '_');
-        const cast = (v, t) =>
-            v.t === 'slot' && t === 'bool'
-                ? '(self.c.kind[' + v.x + ' as usize]!=0)'
-                : v.t === t
-                  ? v.x
-                  : t === 'bool'
-                    ? '(' + v.x + ' != ' + (v.t === 'f64' ? '0.0' : '0') + ')'
-                    : '((' + v.x + ') as ' + t + ')';
-        const wide = (l, r) => (l.t === 'f64' || r.t === 'f64' ? 'f64' : l.t);
-        let locals, method, label, loopId;
+        const cast = (v, t) => {
+            if (v.t === t) return v.x;
+            if (v.t === 'i32' && t === 'usize') return '((' + v.x + ') as usize)';
+            if (t === 'bool') {
+                if (v.t === 'slot') return '(self.live.get(' + v.x + ' as usize)==Some(&1))';
+                if (v.t === 'f64') return 'truth(' + v.x + ')';
+                return '(' + v.x + '!=0)';
+            }
+            if (
+                t === 'slot' ||
+                t === 'grid' ||
+                v.t === '()' ||
+                v.t === 'slot' ||
+                v.t === 'grid' ||
+                v.t === 'stack' ||
+                v.t === 'buffer'
+            )
+                throw Error('Unsupported cast ' + v.t + ' to ' + t);
+            return '((' + v.x + ')' + (v.t === 'bool' ? ' as u8' : '') + ' as ' + t + ')';
+        };
+        const wide = (l, r) => (l.t === r.t ? l.t : 'f64');
+        let locals, spec, label, loopId;
+        // Slot indices must fit in i32. Keep monotone induction variables
+        // in that representation only when the body cannot reassign them.
+        const indices = new Set();
+        for (const { entry } of table.values())
+            walk(entry.node.value.body, (n) => {
+                if (
+                    n.type !== 'ForStatement' ||
+                    n.init?.kind !== 'let' ||
+                    n.init.declarations.length !== 1 ||
+                    n.update?.operator !== '++'
+                )
+                    return;
+                const d = n.init.declarations[0],
+                    key = d.id.name;
+                if (
+                    !key ||
+                    d.init?.value !== 0 ||
+                    n.test?.operator !== '<' ||
+                    n.test.left.name !== key ||
+                    n.update.argument.name !== key
+                )
+                    return;
+                let safe = true;
+                for (const part of [n.body, n.test])
+                    walk(part, (v) => {
+                        if (
+                            (v.type === 'AssignmentExpression' && v.left.name === key) ||
+                            (v.type === 'UpdateExpression' && v.argument.name === key)
+                        )
+                            safe = false;
+                    });
+                if (safe) indices.add(d);
+            });
         function member(n, write = false) {
-            const key = ir.operations.get(n)?.field ?? n.property.name,
+            const key = n.property.name,
                 root = text(n.object);
-            if (!n.computed) {
-                const slot =
-                    root === 'this' && Object.hasOwn(unitArgs, method)
-                        ? obj('unit_slot', 'slot')
-                        : n.object.type === 'Identifier'
-                          ? locals.get(root)
-                          : n.object.type === 'CallExpression'
-                            ? expr(n.object)
-                            : null;
-                if (slot?.t === 'slot') {
-                    if (key === 'canDivide') return obj('self.canDivide(' + slot.x + ')', 'bool');
-                    if (
-                        !expected.includes(key) ||
-                        ir.operations.get(n)?.field !== key ||
-                        (n.optional && key !== 'kind')
-                    )
-                        fail(n);
-                    const ref = obj('self.c.' + key + '[' + slot.x + ' as usize]', schema[key]);
-                    const t = ['f32', 'f64'].includes(ref.t) ? 'f64' : 'i32';
-                    return write ? ref : obj(cast(ref, t), t);
-                }
-            }
             if (n.computed) {
-                if (root === 'this.tech') return obj('0.0_f64', 'f64');
                 const a = expr(n.object),
-                    idx = cast(expr(n.property), 'usize');
-                if (a.t === 'grid') {
-                    let vec = 'self.grid[' + a.x + ' as usize]';
-                    // Out of grid reads in BFS and the leader search must fail both == -1 and >= 0.
-                    if (!write && (method === 'mapTargets' || root === 'this.e'))
-                        return obj('(*' + vec + '.get(' + idx + ').unwrap_or(&-2))');
-                    return obj(vec + '[' + idx + ']');
-                }
-                if (!a.t.startsWith('array:')) fail(n);
-                const ref = a.x + '[' + idx + ']',
-                    kind = a.t.slice(6);
-                if (write) return obj(ref, kind);
-                const t = kind === 'f32' ? 'f64' : 'i32';
-                return obj(cast(obj(ref, kind), t), t);
+                    index = expr(n.property);
+
+                if (a.t !== 'grid') fail(n);
+                const vec = 'self.grid[' + a.x + ' as usize]';
+                return obj('(*' + vec + '.get(' + cast(index, 'i32') + ' as usize).unwrap_or(&f64::NAN))', 'f64');
             }
-            if (root === 'this' && key === 'next') return obj('self.c.next', 'array:i32');
-            if (key === 'length')
+            if (root === 'this' && !spec.entry.entity) {
+                if (ir.constants?.has(key)) return obj(ir.constants.get(key) + '_f64', 'f64');
+                if (abi.arrays.includes(key)) return obj(abi.arrays.indexOf(key) + '_i32', 'grid');
+                if (abi.stacks.includes(key)) return obj(abi.stacks.indexOf(key) + '_usize', 'stack');
+                if (!Object.hasOwn(abi.state, key)) fail(n);
+                return obj('self.state_' + key, abi.state[key]);
+            }
+            const slot = root === 'this' ? obj('unit_slot', 'slot') : expr(n.object);
+            if (key === 'length' && ['stack', 'grid'].includes(slot.t))
                 return obj(
-                    '(' +
-                        (root === 'this.free' ? 'self.free' : 'self.grid[' + expr(n.object).x + ' as usize]') +
-                        '.len() as i32)',
+                    '(self.' + (slot.t === 'grid' ? 'grid' : 'stacks') + '[' + slot.x + ' as usize].len() as f64)',
+                    'f64',
                 );
-            if (root !== 'this') fail(n);
-            if (grids.includes(key)) return obj(grids.indexOf(key) + '_i32', 'grid');
-            if (['kind', 'stage', 'n'].includes(key)) return obj(key === 'n' ? '1_i32' : '0_i32');
-            if (key === 'cap') return obj('(self.c.x.len() as i32)');
-            if (['w', 'h', 'mx', 'my'].includes(key)) return obj('self.' + key, 'f64');
-            if (['split', 'merge', 'absorb'].includes(key)) return obj('self.' + key, 'bool');
-            if (!['st', 'mt', 'count', 'tick', 'kills', 'enemy', 'ally', 'gw'].includes(key)) fail(n);
-            return write ? obj('self.' + key, 'usize') : obj('(self.' + key + ' as i32)');
+            if (slot.t !== 'slot') fail(n);
+            const getter = table.get(id(true, key));
+            if (getter?.entry.node.kind === 'get') return obj('self.' + getter.key + '(' + slot.x + ')', getter.result);
+            if (ir.operations.get(n)?.field !== key || !Object.hasOwn(schema, key)) fail(n);
+            const ref = obj('self.c.col_' + key + '[' + slot.x + ' as usize]', schema[key]);
+            if (write) return ref;
+            const value = cast(ref, 'f64');
+            return obj(n.optional ? '(if ' + cast(slot, 'bool') + '{' + value + '}else{f64::NAN})' : value, 'f64');
         }
         function call(n) {
             if (n.callee.type !== 'MemberExpression' || n.callee.computed) fail(n);
@@ -124,48 +132,36 @@ class SlimeBackend {
                 root = text(n.callee.object),
                 args = n.arguments.map(expr);
             if (ir.operations.get(n)?.op === 'lookup' && args.length === 1) return obj(cast(args[0], 'i32'), 'slot');
-            if (Object.hasOwn(unitArgs, name)) {
-                const receiver = expr(n.callee.object);
-                if (
-                    ir.operations.get(n)?.op !== 'invoke' ||
-                    receiver.t !== 'slot' ||
-                    args.length !== unitArgs[name].length
-                )
-                    fail(n);
-                return obj(
-                    'self.' +
-                        name +
-                        '(' +
-                        [receiver.x, ...args.map((a, i) => cast(a, unitArgs[name][i]))].join(',') +
-                        ')',
-                    unitResult[name] || '()',
-                );
-            }
             if (root === 'Math') {
+                if (args.length !== (['min', 'max'].includes(name) ? 2 : 1)) fail(n);
                 if (name === 'fround') return obj('(' + cast(args[0], 'f32') + ' as f64)', 'f64');
                 let a = cast(args[0], 'f64');
                 if (['cos', 'sin'].includes(name)) return obj('(unsafe{' + name + '(' + a + ')})', 'f64');
                 if (!['sqrt', 'min', 'max', 'floor', 'ceil', 'abs'].includes(name)) fail(n);
                 return obj('(' + a + ').' + name + '(' + (args[1] ? cast(args[1], 'f64') : '') + ')', 'f64');
             }
-            if (root === 'this.free' && !['pop', 'push'].includes(name)) fail(n);
-            if (root === 'this.free')
-                return name === 'pop'
-                    ? obj('(self.free.pop().unwrap() as i32)')
-                    : obj('self.free.push(' + cast(args[0], 'usize') + ')', '()');
-            if (name === 'fill') {
-                if (args.length !== 1) fail(n);
-                const a = expr(n.callee.object),
-                    vec = a.t === 'grid' ? 'self.grid[' + a.x + ' as usize]' : a.x;
-                const end = '{' + vec;
-                return obj(end + '.fill(' + cast(args[0], a.t === 'grid' ? 'i32' : a.t.slice(6)) + ')}', '()');
+            const receiver =
+                root === 'this' ? (spec.entry.entity ? obj('unit_slot', 'slot') : null) : expr(n.callee.object);
+            if (receiver?.t === 'stack') {
+                if (name === 'pop' && !args.length)
+                    return obj('(self.stacks[' + receiver.x + '].pop().unwrap() as f64)', 'f64');
+                if (name === 'push' && args.length === 1)
+                    return obj('self.push(' + receiver.x + ',' + cast(args[0], 'i32') + ')', '()');
+                fail(n);
             }
-            if (root !== 'this' || !Object.hasOwn(battleArgs, name)) fail(n);
-            if (name === 'near' && args.length === 3) args.push(obj('false', 'bool'));
-            return obj(
-                'self.' + name + '(' + args.map((a, i) => cast(a, signatures[name][i])).join(',') + ')',
-                results[name] || '()',
-            );
+            if (receiver?.t === 'grid' && name === 'fill' && args.length === 1)
+                return obj('self.grid[' + receiver.x + ' as usize].fill(' + cast(args[0], 'f64') + ')', '()');
+            if (receiver && receiver.t !== 'slot') fail(n);
+            const target = table.get(id(Boolean(receiver), name));
+            if (!target || target.output || args.length > target.params.length) fail(n);
+            while (args.length < target.params.length) {
+                const d = target.entry.node.value.params[args.length].right;
+                if (!d) fail(n);
+                args.push(expr(d));
+            }
+            const list = args.map((a, i) => cast(a, target.signature[i]));
+            if (receiver) list.unshift(receiver.x);
+            return obj('self.' + target.key + '(' + list.join(',') + ')', target.result);
         }
         function expr(n) {
             switch (n.type) {
@@ -175,8 +171,8 @@ class SlimeBackend {
                     return locals.get(n.name) || fail(n);
                 case 'Literal':
                     if (typeof n.value === 'boolean') return obj(n.raw, 'bool');
-                    if (typeof n.value === 'string') return obj({ move: 0, split: 1, merge: 2 }[n.value] + '_i32');
-                    return Number.isInteger(n.value) ? obj(n.value + '_i32') : obj(n.raw + '_f64', 'f64');
+                    if (typeof n.value !== 'number' || !Number.isFinite(n.value)) fail(n);
+                    return obj(n.value + '_f64', 'f64');
                 case 'MemberExpression':
                     return member(n);
                 case 'CallExpression':
@@ -188,6 +184,7 @@ class SlimeBackend {
                     return fail(n);
                 }
                 case 'LogicalExpression':
+                    if (!['&&', '||'].includes(n.operator)) fail(n);
                     return obj(
                         '(' + cast(expr(n.left), 'bool') + n.operator + cast(expr(n.right), 'bool') + ')',
                         'bool',
@@ -197,7 +194,8 @@ class SlimeBackend {
                         b = expr(n.right),
                         op = n.operator.replace('===', '==').replace('!==', '!=');
                     if (op === '**' && n.right.value === 2) return obj('sq(' + cast(a, 'f64') + ')', 'f64');
-                    const t = ['&', '|'].includes(op) ? 'i32' : op === '/' ? 'f64' : wide(a, b);
+                    if (!['&', '|', '+', '-', '*', '/', '%', '==', '!=', '<', '>', '<=', '>='].includes(op)) fail(n);
+                    const t = ['&', '|'].includes(op) ? 'i32' : ['==', '!='].includes(op) ? wide(a, b) : 'f64';
                     return obj('(' + cast(a, t) + ' ' + op + ' ' + cast(b, t) + ')', /[<>=]/.test(op) ? 'bool' : t);
                 }
                 case 'ConditionalExpression': {
@@ -210,7 +208,7 @@ class SlimeBackend {
                     );
                 }
                 case 'UpdateExpression': {
-                    if (n.prefix) fail(n);
+                    if (n.prefix || n.argument.computed) fail(n);
                     const dst = n.argument.type === 'MemberExpression' ? member(n.argument, true) : expr(n.argument);
                     return obj(
                         '({let prev=' +
@@ -219,20 +217,23 @@ class SlimeBackend {
                             dst.x +
                             n.operator[0] +
                             (dst.t === 'f64' ? '=1.0;' : '=1;') +
-                            'prev as i32})',
+                            'prev as f64})',
+                        'f64',
                     );
                 }
                 case 'AssignmentExpression': {
                     const op = ir.operations.get(n);
                     if (op?.op === 'create' || op?.op === 'erase') {
                         const slot = cast(expr(op.index), 'usize');
-                        if (op.op === 'erase') return obj('{self.c.kind[' + slot + ']=0;}', '()');
+                        if (op.op === 'erase') return obj('{self.live[' + slot + ']=0;}', '()');
                         return obj(
-                            '{' +
+                            '{self.live[' +
+                                slot +
+                                ']=1;' +
                                 fields
                                     .map(
                                         (f) =>
-                                            'self.c.' +
+                                            'self.c.col_' +
                                             f.name +
                                             '[' +
                                             slot +
@@ -245,13 +246,32 @@ class SlimeBackend {
                             '()',
                         );
                     }
-                    if (n.left.type === 'ArrayPattern' && method === 'input')
-                        return obj('{self.mx=move_x;self.my=move_y;}', '()');
+                    if (!['=', '+=', '-=', '*=', '/=', '%='].includes(n.operator)) fail(n);
+                    if (n.left.computed) {
+                        if (n.operator !== '=') fail(n);
+                        const arr = expr(n.left.object);
+                        if (!['grid', 'buffer'].includes(arr.t)) fail(n);
+                        const index = cast(expr(n.left.property), 'usize'),
+                            rhs = expr(n.right);
+                        const dst = arr.t === 'grid' ? 'self.grid[' + arr.x + ' as usize]' : 'self.buf';
+                        return obj(
+                            '({let idx=' +
+                                index +
+                                ';let v=' +
+                                rhs.x +
+                                ';' +
+                                dst +
+                                '[idx]=' +
+                                cast(obj('v', rhs.t), arr.t === 'grid' ? 'f64' : 'f32') +
+                                ';v})',
+                            rhs.t,
+                        );
+                    }
                     const dst = n.left.type === 'MemberExpression' ? member(n.left, true) : expr(n.left);
                     let r = expr(n.right);
                     if (n.operator !== '=') {
                         const a = expr(n.left),
-                            t = wide(a, r);
+                            t = 'f64';
                         r = obj('(' + cast(a, t) + n.operator[0] + cast(r, t) + ')', t);
                     }
                     return obj(
@@ -278,13 +298,14 @@ class SlimeBackend {
                     return n.declarations
                         .map((d) => {
                             const key = d.id.name;
+                            if (!key || !/^[_a-zA-Z][_a-zA-Z0-9]*$/.test(key)) fail(d);
                             const val = d.init ? expr(d.init) : obj('0.0_f64', 'f64');
                             if (val.t === 'slot' && ir.operations.get(d)?.op !== 'bind') fail(d);
-                            if (val.t.startsWith('array:')) {
+                            if (val.t === 'buffer') {
                                 locals.set(key, val);
                                 return '';
                             }
-                            const t = ['ux', 'uy', 'dist'].includes(key) ? 'f64' : val.t;
+                            const t = indices.has(d) ? 'i32' : val.t === 'i32' ? 'f64' : val.t;
                             locals.set(key, obj(ident(key), t));
                             return (
                                 'let mut ' +
@@ -336,65 +357,83 @@ class SlimeBackend {
                 case 'BreakStatement':
                     return 'break ' + label + '_loop;';
                 case 'ReturnStatement':
-                    return 'return ' + (n.argument ? cast(expr(n.argument), results[method]) : '') + ';';
+                    return 'return ' + (n.argument ? cast(expr(n.argument), spec.result) : '') + ';';
                 default:
                     fail(n);
             }
         }
-        function emit(m) {
-            method = m.key.name;
+        function emit(entry) {
+            spec = entry;
             locals = new Map();
             loopId = 0;
-            const args = signatures[method].map((t, i) => {
-                const name = m.value.params[i].left?.name || m.value.params[i].name;
-                locals.set(name, obj(ident(name), t));
-                return 'mut ' + ident(name) + ':' + (['slot', 'grid'].includes(t) ? 'i32' : t);
+            label = undefined;
+            const args = [];
+            if (entry.entry.entity) args.push('unit_slot:i32');
+            entry.params.forEach((k, i) => {
+                const t = entry.signature[i];
+                if (t === 'buffer') {
+                    locals.set(k, obj('self.buf', t));
+                    return;
+                }
+                locals.set(k, obj(ident(k), t));
+                args.push('mut ' + ident(k) + ':' + (['slot', 'grid'].includes(t) ? 'i32' : t));
             });
-            if (method === 'input') args.push('move_x:f64', 'move_y:f64');
-            if (method === 'pack') locals.set('p', obj('self.buf', 'array:f32'));
-            if (Object.hasOwn(unitArgs, method)) args.unshift('unit_slot:i32');
-            const exported = ['step', 'pack', 'input'].includes(method);
+            const exported = abi.exports.some((s) => s.key === entry.key);
             return (
-                (exported ? '#[no_mangle] extern "C" ' : method === 'near' ? '#[inline(always)] ' : '#[inline] ') +
+                (exported ? '#[no_mangle] extern "C" ' : '#[inline(always)] ') +
                 'fn ' +
-                (method === 'input' ? 'command' : method) +
+                entry.key +
                 '(&mut self,' +
                 args.join(',') +
                 ')->' +
-                (results[method] || '()') +
-                stmt(m.value.body)
+                entry.result +
+                stmt(entry.entry.node.value.body)
             );
         }
-
-        for (const m of [...helpers, ...methods]) {
-            if (m.static || m.computed || m.value?.async || m.value?.generator) fail(m);
-            if (m.type === 'MethodDefinition' && !['unit', 'constructor'].includes(m.key.name)) {
-                if (
-                    !Object.hasOwn(signatures, m.key.name) ||
-                    m.value.params.length !== (m.key.name === 'pack' ? 1 : signatures[m.key.name].length)
-                )
-                    fail(m);
-            }
-        }
-        const selected = methods.filter((m) => Object.hasOwn(battleArgs, m.key.name));
-        if (selected.length !== 12 || new Set(selected.map((m) => m.key.name)).size !== 12)
-            throw Error('Incomplete Battle');
         const layout = Object.entries(schema)
-            .map(([k, t]) => k + ':' + t)
+            .map(([k, t]) => 'col_' + k + ':' + t)
             .join(',');
+        const states = Object.entries(abi.state);
         const rust = fs
             .readFileSync(path.join(__dirname, 'runtime.rs.in'), 'utf8')
             .replace('LAYOUT_COLUMNS', layout)
-            .replace('METHOD_BODIES', () => [...helpers, ...selected].map(emit).join('\n'));
+            .replace('STATE_FIELDS', states.map(([k, t]) => 'state_' + k + ':' + t + ',').join(''))
+            .replace('STATE_INIT', states.map(([k]) => 'state_' + k + ':Default::default(),').join(''))
+            .replace(
+                'STATE_ACCESS',
+                states
+                    .map(
+                        ([k, t], i) =>
+                            '#[no_mangle] extern "C" fn get_' +
+                            i +
+                            '(&self)->' +
+                            t +
+                            '{ self.state_' +
+                            k +
+                            ' } #[no_mangle] extern "C" fn set_' +
+                            i +
+                            '(&mut self,v:' +
+                            t +
+                            '){self.state_' +
+                            k +
+                            '=v}',
+                    )
+                    .join('\n'),
+            )
+            .replace(
+                'METHOD_BODIES',
+                () => [...table.values()].map(emit).join('\n') + (ir.constants ? batches(table) : ''),
+            );
         return {
             rust,
             ir: ir.summary(),
             store: ir.layout.store,
+            owner: owner.id.name,
             insertion: owner.body.start + 1,
-            methods: [...helpers, ...selected].map((m) => m.key.name),
+            methods: [...table.values()].map((e) => e.entry.name),
             schema,
-            grids,
+            abi,
         };
     }
 }
-module.exports = { SlimeBackend };
+module.exports = { WasmBackend };

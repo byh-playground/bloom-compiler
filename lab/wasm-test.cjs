@@ -1,5 +1,5 @@
-const { build, example } = require('./build.cjs');
-const { SlimeBackend } = require('./emit.cjs');
+const { build, example } = require('./slime.cjs');
+const { backend } = require('./slime.cjs');
 const { strict: assert } = require('node:assert'),
     fs = require('node:fs'),
     os = require('node:os'),
@@ -12,10 +12,8 @@ async function verify(src, dir, n, ticks) {
     const { createBattle } = await import(pathToFileURL(adapter));
     const ref = createBattle(null, n),
         w = createBattle(module, n);
-    assert.equal(manifest.methods.length, 16);
+    assert.equal(manifest.methods.length, 15);
     assert(w.columns);
-    assert(!createBattle(module, 0).columns);
-    assert(!createBattle(module, 10, 0, [0, 1, 0]).columns);
     const out = new Float32Array(ref.cap * 6);
     const fields = Object.keys(manifest.schema).filter((k) => k !== 'next');
     for (let t = 0; t < ticks; t++) {
@@ -31,16 +29,16 @@ async function verify(src, dir, n, ticks) {
         if (n > 500 && t % 40 !== 0 && t !== ticks - 1) continue;
         const slots = ref.readSlots();
         for (let i = 0; i < ref.count; i++) {
-            assert.equal(w.columns.next[i], ref.next[i]);
+            assert.equal(w.next[i], ref.next[i]);
             const u = slots[i];
             if (!u) {
-                assert.equal(w.columns.kind[i], 0);
+                assert.equal(w.live[i], 0);
                 continue;
             }
             for (const f of fields)
                 if (!Object.is(u[f], w.columns[f][i])) assert.fail([f, t, i, u[f], w.columns[f][i]].join('/'));
         }
-        for (const f of manifest.grids) assert.deepEqual(w[f], Int32Array.from(ref[f]));
+        for (const f of manifest.abi.arrays) assert.deepEqual(w[f], Float64Array.from(ref[f]));
     }
     console.log('OK', 2 * n, ticks, w.ally, w.enemy, w.kills);
     return Buffer.from(bytes(w.out, w.pack() * 6));
@@ -53,14 +51,11 @@ async function main() {
         const changed = example.replace('2.35', '3.1').replace('>= 20', '>= 25');
         assert.notDeepEqual(await verify(changed, path.join(dir, 'tuned'), 500, 320), base);
         const unsupported = example.replace('this.mass - part', 'audit(this) - part');
-        assert.throws(() => new SlimeBackend().generate(unsupported), /Unsupported/);
+        assert.throws(() => backend.generate(unsupported), /Unsupported/);
         assert.throws(() => build(unsupported, path.join(dir, 'base')), /Unsupported/);
         for (const f of ['slime.wasm', 'slime.mjs', 'slime.rs', 'manifest.json'])
             assert(!fs.existsSync(path.join(dir, 'base', f)));
-        assert.throws(
-            () => new SlimeBackend().generate(example.replace('this.free.pop()', 'this.free.shift()')),
-            /Unsupported/,
-        );
+        assert.throws(() => backend.generate(example.replace('this.free.pop()', 'this.free.shift()')), /Unsupported/);
 
         if (process.argv.includes('--large')) await verify(example, path.join(dir, 'large'), 50000, 320);
     } finally {

@@ -1,8 +1,8 @@
 const { ProgramIR, compile } = require('../compiler.cjs');
-const { build, example } = require('../wasm/build.cjs');
+const { build, example } = require('./slime.cjs');
 const { pathToFileURL } = require('node:url');
 const assert = require('node:assert/strict');
-const input = require('../wasm/replay.cjs');
+const input = require('./replay.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
