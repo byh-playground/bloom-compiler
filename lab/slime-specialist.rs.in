@@ -1,0 +1,104 @@
+// Independent implementations for the 100k replay. The harness checks the ABI,
+// grid capacity and types before the replay. World, allocation, and the remaining
+// battle rules are shared so the measurement isolates these three methods.
+impl World {
+    #[inline(always)]
+    fn owner_build(&mut self) {
+        for a in &mut self.grid[..3] {
+            a.fill(-1);
+        }
+        for i in 0..self.state_count as usize {
+            let bank = match self.c.col_kind[i] {
+                0 => continue,
+                4 => 2,
+                3 => 1,
+                _ => 0,
+            };
+            let x = (self.c.col_x[i] / 16.0) as i32 + 2;
+            let y = (self.c.col_y[i] / 16.0) as i32 + 2;
+            let cell = x + y * self.state_gw;
+            self.c.col_cellId[i] = cell;
+            self.grid[5][i] = self.grid[bank][cell as usize];
+            self.grid[bank][cell as usize] = i as i32;
+        }
+    }
+    #[inline(always)]
+    fn owner_near(&mut self, i: i32, g: i32, mut d: f64, matching: bool) -> i32 {
+        let mut best = -1;
+        let x = self.c.col_x[i as usize] as f64;
+        let y = self.c.col_y[i as usize] as f64;
+        let c = self.c.col_cellId[i as usize] as usize;
+        let w = self.state_gw as usize;
+        let heads = &self.grid[g as usize];
+        let neighborhood = [
+            heads[c - w - 1],
+            heads[c - w],
+            heads[c - w + 1],
+            heads[c - 1],
+            heads[c],
+            heads[c + 1],
+            heads[c + w - 1],
+            heads[c + w],
+            heads[c + w + 1],
+        ];
+        if neighborhood.iter().all(|&j| j < 0) {
+            return -1;
+        }
+        for mut j in neighborhood {
+            for _ in 0..14 {
+                if j < 0 {
+                    break;
+                }
+                let k = j as usize;
+                let kind = self.c.col_kind[k];
+                if j != i
+                    && kind != 0
+                    && (g != 1 || kind == 3)
+                    && (!matching
+                        || (j != 0 && self.c.col_partnerId[k] < 0 && self.c.col_marked[k] == 0))
+                {
+                    let u = self.c.col_x[k] as f64 - x;
+                    let v = self.c.col_y[k] as f64 - y;
+                    let z = u * u + v * v;
+                    if z < d {
+                        best = j;
+                        d = z;
+                        if z < 4.0 {
+                            return j;
+                        }
+                    }
+                }
+                j = self.grid[5][k];
+            }
+        }
+        best
+    }
+    #[inline(always)]
+    fn owner_mapTargets(&mut self, grid: i32, f: i32) {
+        let w = self.state_gw as usize;
+        let q = &mut self.own_u16[0];
+        let (inputs, outputs) = self.grid.split_at_mut(3);
+        let field = &mut outputs[f as usize - 3];
+        field.fill(-1);
+        let mut n = 0;
+        for (i, &value) in inputs[grid as usize].iter().enumerate() {
+            if value >= 0 {
+                q[n] = i as u16;
+                n += 1;
+                field[i] = value;
+            }
+        }
+        let mut h = 0;
+        while h < n {
+            let i = q[h] as usize;
+            h += 1;
+            for a in [i + w, i.wrapping_sub(w), i + 1, i.wrapping_sub(1)] {
+                if a < field.len() && field[a] == -1 && (a.abs_diff(i) == w || a / w == i / w) {
+                    q[n] = a as u16;
+                    n += 1;
+                    field[a] = field[i];
+                }
+            }
+        }
+    }
+}

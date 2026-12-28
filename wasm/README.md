@@ -1,6 +1,6 @@
 # WASM 백엔드
 
-[빌드 API](build.cjs)는 JS 소스 또는 IR을 받아 Rust 소스, WASM, ES 모듈 어댑터와 manifest를 별도 출력 디렉터리에 생성합니다. Node.js 24, stable Rust, rustfmt, wasm32-unknown-unknown 타깃을 사용합니다.
+[빌드 API](build.cjs)는 JS 소스 또는 IR을 받아 Rust 소스, WASM, ES 모듈 어댑터와 manifest를 별도 출력 디렉터리에 생성합니다. Node.js 24, Rust 1.95 이상, rustfmt, wasm32-unknown-unknown 타깃을 사용합니다.
 
 ```sh
 npm ci --ignore-scripts

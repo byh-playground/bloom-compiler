@@ -1,4 +1,5 @@
 'use strict';
+const { byCode, fieldCodes } = require('./formats.cjs');
 const { walk } = require('./ast.cjs');
 function expect(ok, what) {
     if (!ok) throw Error('Unsupported @bloom ' + what);
@@ -160,15 +161,17 @@ function collect(tags, owner, entity, roots) {
     };
     for (const m of entity?.body.body ?? []) {
         if (!tags.has(m.start)) continue;
+        const tag = take(m);
         expect(
-            take(m) === 'i32' &&
+            fieldCodes.includes(tag) &&
                 m.type === 'PropertyDefinition' &&
                 !m.static &&
                 !m.computed &&
                 m.key.type === 'Identifier',
             'entity field',
         );
-        add('indexFields', m.key.name);
+        if (tag === 'i32') add('indexFields', m.key.name);
+        else (result.fieldTypes ??= Object.create(null))[m.key.name] = tag;
     }
     for (const m of owner.body.body) {
         if (m.static || m.type !== 'MethodDefinition' || m.key.type !== 'Identifier') continue;
@@ -237,7 +240,7 @@ function collect(tags, owner, entity, roots) {
             const name = l.property.name;
             if (t === 'i32') add('indexState', name);
             else {
-                expect(m.kind === 'constructor' && ['array i32', 'array f64', 'stack i32'].includes(t), 'storage');
+                expect(m.kind === 'constructor' && (t.startsWith('array ') || t === 'stack i32'), 'storage');
                 if (t.startsWith('array ')) storage([name], a.right, t);
                 else add('stacks', name);
             }
@@ -266,7 +269,7 @@ function resolve(ir) {
     for (const view of ir.arrays ?? []) {
         const type = c.arrayTypes?.[view.name];
         expect(
-            (!type || view.type === (type === 'i32' ? 'Int32Array' : 'Float64Array')) &&
+            (!type || view.type === byCode[type]) &&
                 !c.stacks?.includes(view.name) &&
                 !c.indexState?.includes(view.name),
             'conflicting typed view ' + view.name,

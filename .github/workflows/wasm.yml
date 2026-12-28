@@ -19,5 +19,6 @@ jobs:
             - run: node lab/backends.cjs
             - run: node lab/orbit.cjs
             - run: node lab/portable.cjs
+            - run: npm run verify:typed
             - run: node lab/passes.cjs
             - run: node lab/startup.cjs

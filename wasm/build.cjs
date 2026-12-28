@@ -24,24 +24,7 @@ function build(input, dir, options = {}, name = 'game') {
     const { rust, insertion, ...manifest } = backend.generate(ir);
     fs.writeFileSync(path.join(dir, name + '.rs'), rust);
     execFileSync('rustfmt', [name + '.rs'], { cwd: dir, stdio: 'inherit' });
-    execFileSync(
-        'rustc',
-        [
-            '--edition=2021',
-            '--crate-type=cdylib',
-            '--target=wasm32-unknown-unknown',
-            '-Copt-level=3',
-            '-Clto=fat',
-            '-Cpanic=abort',
-            '-Cstrip=symbols',
-            '-Aunused',
-            '-Anon_snake_case',
-            name + '.rs',
-            '-o',
-            name + '.wasm',
-        ],
-        { cwd: dir, stdio: 'inherit' },
-    );
+    compileRust(dir, name);
     const binary = fs.readFileSync(file);
     const module = new WebAssembly.Module(binary);
     manifest.plan = require('./cost.cjs').costPlan(ir, manifest, binary);
@@ -72,7 +55,10 @@ function build(input, dir, options = {}, name = 'game') {
               JSON.stringify(manifest) +
               ',' +
               rowCopier(manifest.schema) +
-              (manifest.abi.spans.length ? ',' + require('../memory.cjs').bindMemory.toString() : '') +
+              ',' +
+              (manifest.abi.spans.length ? require('../memory.cjs').bindMemory.toString() : 'null') +
+              ',' +
+              JSON.stringify(require('../formats.cjs').byCode) +
               ');\n') +
             '\nexport const executionPlan=' +
             JSON.stringify(manifest.plan) +
@@ -80,4 +66,24 @@ function build(input, dir, options = {}, name = 'game') {
     );
     return { module, manifest, adapter, ir };
 }
-module.exports = { build };
+function compileRust(dir, name) {
+    execFileSync(
+        'rustc',
+        [
+            '--edition=2021',
+            '--crate-type=cdylib',
+            '--target=wasm32-unknown-unknown',
+            '-Copt-level=3',
+            '-Clto=fat',
+            '-Cpanic=abort',
+            '-Cstrip=symbols',
+            '-Aunused',
+            '-Anon_snake_case',
+            name + '.rs',
+            '-o',
+            name + '.wasm',
+        ],
+        { cwd: dir, stdio: 'inherit' },
+    );
+}
+module.exports = { build, compileRust };

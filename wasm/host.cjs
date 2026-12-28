@@ -1,6 +1,6 @@
 // Serialized into the generated ES module. Allocate everything before taking views.
-function factory(Owner, manifest, copyRows, bindMemory) {
-    const types = { f32: Float32Array, f64: Float64Array, u8: Uint8Array, i32: Int32Array };
+function factory(Owner, manifest, copyRows, bindMemory, byCode) {
+    const types = Object.fromEntries(Object.entries(byCode).map(([k, v]) => [k, globalThis[v]]));
     const { schema, abi } = manifest;
     return function create(module, ...args) {
         abi.constructorDefaults.forEach((v, i) => {
@@ -25,13 +25,13 @@ function factory(Owner, manifest, copyRows, bindMemory) {
         const declared = manifest.ir.contracts;
         if (
             declared?.arrays?.some(
-                (k) =>
-                    !Array.isArray(initial[k]) &&
-                    !(initial[k] instanceof (declared.arrayTypes[k] === 'i32' ? Int32Array : Float64Array)),
+                (k) => !Array.isArray(initial[k]) && !(initial[k] instanceof globalThis[abi.formats[k]]),
             )
         )
             return initial;
-        const layout = abi.spans.length ? bindMemory(initial, abi.spans, declared.arrayTypes, abi.formats) : null;
+        const layout = abi.spans.length
+            ? bindMemory(initial, abi.spans, declared.arrayTypes, abi.formats, byCode)
+            : null;
         if (abi.spans.length && !layout) return initial;
         if (
             abi.dense.some(
@@ -42,6 +42,34 @@ function factory(Owner, manifest, copyRows, bindMemory) {
             abi.stacks.some((k) => !Array.isArray(initial[k]) || initial[k].length > cap || !dense(initial[k], true))
         )
             return initial;
+        const owned = [];
+        for (const [bank, names] of Object.entries(abi.banks)) {
+            const Type = globalThis[abi.formats[names[0]]],
+                probe = new Type(1);
+            for (const [id, k] of names.entries()) {
+                const a = initial[k];
+                if (ArrayBuffer.isView(a)) {
+                    if (
+                        a.constructor !== Type ||
+                        !(a.buffer instanceof ArrayBuffer) ||
+                        a.buffer.resizable ||
+                        a.buffer.detached ||
+                        a.byteOffset ||
+                        a.byteLength !== a.buffer.byteLength ||
+                        abi.arrays.some((other) => other !== k && initial[other]?.buffer === a.buffer)
+                    )
+                        return initial;
+                } else {
+                    if (!Array.isArray(a)) return initial;
+                    for (let i = 0; i < a.length; i++) {
+                        if (!Object.hasOwn(a, i) || typeof a[i] !== 'number') return initial;
+                        probe[0] = a[i];
+                        if (!Object.is(probe[0], a[i])) return initial;
+                    }
+                }
+                owned.push({ k, bank, id, Type });
+            }
+        }
         const seen = new Set(),
             independent = [];
         for (const name of [...abi.stacks, ...abi.arrays]) {
@@ -71,6 +99,7 @@ function factory(Owner, manifest, copyRows, bindMemory) {
         const width = Math.max(0, ...abi.exports.map((s) => s.output || 0));
         if (width * cap > 2147483647) return initial;
         const w = m.init(cap, width, abi.stacks.length);
+        for (const slot of owned) slot.ptr = m['add_' + slot.bank](w, slot.id, initial[slot.k].length);
         const densePtrs = abi.dense.map((k) => m.add_array(w, initial[k].length));
         const ptrs = layout?.regions.map((r) => m.allocate_bytes(w, r.bytes));
         if (layout) {
@@ -105,6 +134,10 @@ function factory(Owner, manifest, copyRows, bindMemory) {
                 const dst = (world[v.name] = new globalThis[abi.formats[v.name]](memory, ptr, v.length));
                 if (v.plain) dst.set(initial[v.name]);
             });
+        }
+        for (const { k, Type, ptr } of owned) {
+            world[k] = new Type(memory, ptr, initial[k].length);
+            world[k].set(initial[k]);
         }
         abi.dense.forEach((k, i) => {
             world[k] = new types[manifest.passes.gridType](memory, densePtrs[i], initial[k].length);

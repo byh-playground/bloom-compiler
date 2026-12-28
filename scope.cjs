@@ -1,4 +1,5 @@
 'use strict';
+const { storageTags } = require('./formats.cjs');
 const { parse } = require('acorn');
 const { walk } = require('./ast.cjs');
 const { requireShape: check } = require('./layout.cjs');
@@ -25,7 +26,10 @@ function directives(source) {
                     annotations.set(at, 'output f32');
                 }
                 markers.set(at, match[1]);
-            } else if (/^@bloom (i32|array i32|array f64|stack i32|host|defaults .+|output f32)$/.test(value))
+            } else if (
+                /^@bloom (stack i32|host|defaults .+|output f32)$/.test(value) ||
+                (value.startsWith('@bloom ') && storageTags.has(value.slice(7)))
+            )
                 annotations.set(at, value.slice(7));
             else throw Error('Invalid @bloom directive');
         },

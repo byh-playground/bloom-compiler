@@ -1,18 +1,10 @@
 'use strict';
 const { walk } = require('../ast.cjs');
-const formats = {
-    Int8Array: 'i8',
-    Uint8Array: 'u8',
-    Uint8ClampedArray: 'clamped',
-    Int16Array: 'i16',
-    Uint16Array: 'u16',
-    Int32Array: 'i32',
-    Uint32Array: 'u32',
-    Float32Array: 'f32',
-    Float64Array: 'f64',
-};
+const { formats, byCode } = require('../formats.cjs');
+const owned = (t) => t?.startsWith('own_');
+const typed = (t) => span(t) || owned(t);
 const span = (t) => t?.startsWith('mem_');
-const array = (t) => t === 'grid' || span(t);
+const array = (t) => t === 'grid' || typed(t);
 function diagnostic(ir, n, why) {
     const lines = ir.source.slice(0, n.start).split('\n');
     throw Error(
@@ -134,19 +126,43 @@ function checkInitialization(ir, names) {
     inspect(init);
     for (const key of checked) if (writes.has(key)) fail(init, 'reassigned storage source ' + key);
 }
-function plan(ir, abi, table, id) {
+
+// A variable that can denote both a private allocation and a shared view needs
+// one representation. Prefer joining just the named pair. For indirect
+// selections the entire element format may need to share an address space.
+class JoinStorage extends Error {
+    constructor(keys) {
+        super('Array selection requires compatible storage');
+        this.keys = keys;
+    }
+}
+function compatible(a, b, node) {
+    if (!array(a) || !array(b) || a === b) return;
+    const code = (t) => (t === 'grid' ? 'i32' : t.slice(4));
+    if (code(a) !== code(b)) return;
+    const choices = [node.consequent, node.alternate];
+    if (choices.every((n) => n?.object?.type === 'ThisExpression' && !n.computed))
+        throw new JoinStorage(choices.map((n) => 'field:' + n.property.name));
+    throw new JoinStorage([code(a)]);
+}
+function plan(ir, abi, table, id, joined) {
     const inferred = new Map((ir.arrays ?? []).map((v) => [v.name, v.type]));
     const c = ir.scope.contracts ?? {};
     const dense = [],
         spans = [],
         formatsByName = Object.create(null);
     const refs = new Map();
-    const mixed = inferred.size > 0 || Object.values(c.arrayTypes ?? {}).includes('f64');
+    const banks = Object.create(null);
+    const fresh = new Set(
+        (ir.arrays ?? [])
+            .filter((a) => a.fresh && ir.arrays.every((b) => b === a || b.storage !== a.storage))
+            .map((a) => a.name),
+    );
+    const mixed = inferred.size > 0 || Object.values(c.arrayTypes ?? {}).some((t) => t !== 'i32');
     if (abi.arrays.length) checkInitialization(ir, abi.arrays);
     for (const name of abi.arrays) {
         const declared = c.arrayTypes?.[name];
-        const type =
-            inferred.get(name) ?? (declared === 'i32' ? 'Int32Array' : declared === 'f64' ? 'Float64Array' : null);
+        const type = inferred.get(name) ?? byCode[declared];
         if (!formats[type])
             diagnostic(
                 ir,
@@ -157,12 +173,23 @@ function plan(ir, abi, table, id) {
                 'ambiguous array type ' + name,
             );
         // External inputs can share storage with inferred views. Keep their offsets.
-        const separate = declared === 'i32' && !inferred.has(name) && (!mixed || c.independent?.includes(name));
+        const shared = joined.has('field:' + name) || joined.has(formats[type]);
+        const separate =
+            !shared && declared === 'i32' && !inferred.has(name) && (!mixed || c.independent?.includes(name));
+        if (!separate && ((c.independent?.includes(name) && !inferred.has(name)) || fresh.has(name)) && !shared) {
+            const key = 'own_' + formats[type];
+            const list = (banks[key] ??= []);
+            refs.set(name, { x: list.length + '_i32', t: key });
+            list.push(name);
+            formatsByName[name] = type;
+            continue;
+        }
         const bank = separate ? dense : spans;
         refs.set(name, { x: bank.length + '_i32', t: separate ? 'grid' : 'mem_' + formats[type] });
         bank.push(name);
         formatsByName[name] = type;
     }
+    abi.banks = banks;
     abi.dense = dense;
     abi.spans = spans;
     abi.formats = formatsByName;
@@ -173,6 +200,7 @@ function plan(ir, abi, table, id) {
         if (n.type === 'ConditionalExpression') {
             const a = typeOf(s, n.consequent),
                 b = typeOf(s, n.alternate);
+            compatible(a, b, n);
             if (a && b && a !== b) diagnostic(ir, n, 'different element types ' + a + ' and ' + b);
             return a === b ? a : undefined;
         }
@@ -241,16 +269,28 @@ function plan(ir, abi, table, id) {
 // Only generate fixed-width loads and stores for element types present in IR.
 // Span metadata contains no type tag. Adjacent and overlapping spans can alias.
 function helpers(refs) {
-    return [...new Set([...refs.values()].map((v) => v.t).filter(span))]
+    return [...new Set([...refs.values()].map((v) => v.t).filter(typed))]
         .map((t) => {
-            const primitive = t === 'mem_clamped' ? 'u8' : t.slice(4);
+            const primitive = t.endsWith('_clamped') ? 'u8' : t.slice(4);
             const bytes = Number(primitive.slice(1)) / 8;
-            const value =
-                t === 'mem_clamped'
-                    ? 'x.round_ties_even() as u8'
-                    : primitive.startsWith('f')
-                      ? 'x as ' + primitive
-                      : 'to_int32(x) as ' + primitive;
+            const value = t.endsWith('_clamped')
+                ? 'x.round_ties_even() as u8'
+                : primitive.startsWith('f')
+                  ? 'x as ' + primitive
+                  : 'to_int32(x) as ' + primitive;
+            if (owned(t))
+                return `impl World {
+ #[no_mangle] extern "C" fn add_${t}(&mut self,id:usize,len:usize)->usize {
+ let v=&mut self.${t}[id]; v.resize(len,0 as ${primitive});v.as_mut_ptr() as usize
+ }
+ #[inline(always)] fn load_${t}(&self,id:usize,i:usize)->f64 {
+ self.${t}[id].get(i).map_or(f64::NAN,|v| *v as f64)
+ }
+ #[inline(always)] fn store_${t}(&mut self,id:usize,i:usize,x:f64){
+ if let Some(p)=self.${t}[id].get_mut(i){*p=${value}}
+ }
+ #[inline(always)] fn fill_${t}(&mut self,id:usize,x:f64){self.${t}[id].fill(${value})}
+ }`;
             return `impl World {
  #[inline(always)] fn load_${t}(&self,id:usize,i:usize)->f64 {
  let s=self.spans[id];if i>=s.len{return f64::NAN}
@@ -269,4 +309,4 @@ function helpers(refs) {
         })
         .join('\n');
 }
-module.exports = { plan, array, span, helpers, diagnostic };
+module.exports = { compatible, JoinStorage, plan, array, span, owned, typed, helpers, diagnostic };

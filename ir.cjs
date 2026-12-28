@@ -1,4 +1,5 @@
 'use strict';
+const { byCode } = require('./formats.cjs');
 const { arrayMemory, bindMemory } = require('./memory.cjs');
 const { walk } = require('./ast.cjs');
 const { directives, poolScope } = require('./scope.cjs');
@@ -46,7 +47,25 @@ class ProgramIR {
             }
         for (const method of this.methods.values()) this.analyze(method);
         this.effects();
-        for (const field of this.fields.values()) field.storage = field.evidence.decide();
+        for (const field of this.fields.values()) {
+            field.storage = field.evidence.decide();
+            const code = scope.contracts.indexFields?.includes(field.name)
+                ? 'i32'
+                : scope.contracts.fieldTypes?.[field.name];
+            if (code) {
+                if (field.storage.type === 'Array') throw Error('Unsupported nonnumeric field ' + field.name);
+                const initial = new Evidence();
+                initial.observe(field.initial);
+                const Type = globalThis[byCode[code]];
+                for (const value of initial.values) {
+                    if (!Object.is(new Type([value])[0], value))
+                        throw Error('Unsupported ' + code + ' initializer for ' + field.name);
+                }
+                if (code === 'i32' && field.evidence.values.some((v) => !Object.is(v | 0, v)))
+                    throw Error('Unsupported index field ' + field.name);
+                field.storage.type = byCode[code];
+            }
+        }
     }
     analyze(method) {
         const { parents, node, entity, aliases } = method;
@@ -158,7 +177,10 @@ class ProgramIR {
     bindMemory(owner) {
         const c = this.scope.contracts;
         const names = [...new Set([...(c.arrays ?? []), ...this.arrays.map((a) => a.name)])];
-        return bindMemory(owner, names, c.arrayTypes, Object.fromEntries(this.arrays.map((v) => [v.name, v.type])));
+        return bindMemory(owner, names, c.arrayTypes, {
+            ...Object.fromEntries(Object.entries(c.arrayTypes ?? {}).map(([k, v]) => [k, byCode[v]])),
+            ...Object.fromEntries(this.arrays.map((v) => [v.name, v.type])),
+        });
     }
     describe() {
         return {
