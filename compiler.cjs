@@ -1,16 +1,34 @@
 'use strict';
 const { parseJS, walk, apply } = require('./ast.cjs');
 const { Layout, requireShape: check } = require('./layout.cjs');
+const { NumericColumns } = require('./numeric.cjs');
 const { MethodPlan } = require('./method.cjs');
 const { visitsPoolInLoop, lowerLookups } = require('./object-mode.cjs');
-function compile(src, { enabled = true, storage = 'auto' } = {}) {
+function compile(src, { enabled = true, storage = 'auto', typed = true } = {}) {
     const original = (reason) => ({ code: src, report: { status: 'original', reason } });
     if (!enabled) return original('disabled');
     try {
         const ast = parseJS(src),
             text = (n) => src.slice(n.start, n.end);
 
+        let numericFallback = typed ? undefined : 'disabled';
+        const numericGlobals = new Set(['Uint8Array', 'Int32Array', 'Float32Array', 'Float64Array', 'Math']);
         walk(ast, (n, p) => {
+            if (
+                n.type === 'Identifier' &&
+                numericGlobals.has(n.name) &&
+                p?.type !== 'MemberExpression' &&
+                p?.type !== 'NewExpression'
+            )
+                numericFallback = 'numeric intrinsic is not stable';
+            if (
+                n.type === 'MemberExpression' &&
+                n.object?.name === 'Math' &&
+                p?.type === 'AssignmentExpression' &&
+                p.left === n
+            )
+                numericFallback = 'numeric intrinsic is not stable';
+
             if (n.type === 'Identifier' || n.type === 'PrivateIdentifier') {
                 check(!n.name.startsWith('$bc'), 'reserved generated binding');
                 if (
@@ -105,13 +123,28 @@ function compile(src, { enabled = true, storage = 'auto' } = {}) {
             owner.body.end - 1,
             layout.runtime() + '\n' + [...helpers.values()].join('\n') + '\n',
         ]);
-        const code = apply(src, edits);
-        parseJS(code);
+        const legacy = apply(src, edits);
+        parseJS(legacy);
+        let code = legacy,
+            numeric;
+        if (!numericFallback) {
+            try {
+                const columns = new NumericColumns(layout);
+                const candidate = columns.lower(legacy);
+                parseJS(candidate);
+                code = candidate;
+                numeric = columns.report;
+            } catch (error) {
+                numericFallback = error.message;
+            }
+        }
         return {
             code,
             report: {
                 status: 'compiled',
                 mode: 'columns',
+                numeric,
+                numericFallback,
                 entity: layout.entity.id.name,
                 owner: owner.id.name,
                 fields: [...layout.fields.keys()],

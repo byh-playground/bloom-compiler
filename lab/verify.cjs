@@ -36,7 +36,12 @@ const mixedBuild = compile(mixed);
 assert.equal(mixedBuild.report.status, 'compiled');
 assert.equal(mixedBuild.report.methods.find((m) => m.name === 'pack').status, 'original');
 assert.equal(mixedBuild.report.methods.find((m) => m.name === 'step').status, 'compiled');
-const raw = { A, C, D, P, E, M: mixedBuild.code };
+const untyped = compile(P, { typed: false });
+assert.equal(untyped.report.status, 'compiled');
+assert.equal(untyped.report.numeric, undefined);
+const numeric = compile(P).report.numeric;
+assert.equal(Object.keys(numeric).length, 14);
+const raw = { A, C, D, P, E, M: mixedBuild.code, J: untyped.code };
 function open(key) {
     let src = raw[key];
     const field =
@@ -44,7 +49,7 @@ function open(key) {
             ? 'this'
             : key === 'P' || key === 'M'
               ? 'this.#units'
-              : key === 'E'
+              : key === 'E' || key === 'J'
                 ? '[this.#units,this.#$bcData,this.#$bcViews]'
                 : 'this.#data';
     return new Function(
@@ -73,7 +78,7 @@ function verify(n, ticks, stage, kind, tech, custom) {
         let a = bs[0],
             m = a.pack(out[0]);
         tick = a.tick;
-        for (let i of [1, 2, 3, 4, 5]) {
+        for (let i = 1; i < bs.length; i++) {
             let c = bs[i];
             for (let k of keys) assert.equal(a[k], c[k], k);
             assert.deepEqual(a.free, c.free);
@@ -82,10 +87,13 @@ function verify(n, ticks, stage, kind, tech, custom) {
                 for (let k of ['a', 'e', 'food', 'guard', 'front', 'queue']) equal(a[k], c[k], a[k].length, k, t);
             }
             assert.equal(m, c.pack(i <= 2 ? out[i] : new Float32Array(out[i])));
-            if (i === 4 && (n <= 500 || t % 40 === 0 || t === ticks - 1)) {
+            if ((i === 4 || i === 6) && (n <= 500 || t % 40 === 0 || t === ticks - 1)) {
                 const units = bs[3].debug(),
                     [rows, data, handles] = c.debug();
                 assert(!handles.some(Boolean));
+                for (const [key, column] of Object.entries(data)) {
+                    assert.equal(column.constructor.name, i === 4 ? numeric[key].type : 'Array', key + ' at tick ' + t);
+                }
                 for (let id = 0; id < c.count; id++) {
                     const unit = units[id];
                     if (!unit) {

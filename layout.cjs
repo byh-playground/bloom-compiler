@@ -138,7 +138,7 @@ class Layout {
     }
     // A numeric row survives nested erase/spawn until the outer lowered method returns.
     // Unconverted code receives one real instance per lifetime, only on demand.
-    runtime() {
+    runtime(numeric = false) {
         const keys = [...this.fields.keys()];
         const store = 'this.#' + this.store;
         return `
@@ -149,6 +149,7 @@ class Layout {
        if(old)this.#$bcDead.push(old);
        if(!fresh){slots[i]=0;return}
        const views=this.#$bcViews, r=this.#$bcFree.pop()??views.length;
+       ${numeric ? 'if(r>=this.#$bcCapacity)this.#$bcGrow(r,slots.length);' : ''}
        views[r]=null;
        ${keys.map((k) => 'this.#$bcData.' + k + '[r]=' + this.fields.get(k) + ';').join('\n')}
        slots[i]=r;
@@ -180,10 +181,11 @@ class Layout {
        return views[r]=o;
     }
     #$bcDescribe(){
+       ${numeric ? 'const owner=this;' : ''}
        const data=this.#$bcData,rows=new WeakMap(),descriptors=Object.create(null);
        for(const k of Object.keys(data)){
-          const column=data[k];
-          descriptors[k]={enumerable:true,configurable:true,get(){return column[rows.get(this)]},set(v){column[rows.get(this)]=v}};
+          ${numeric ? '' : 'const column=data[k];'}
+          descriptors[k]={enumerable:true,configurable:true,get(){return ${numeric ? 'data[k]' : 'column'}[rows.get(this)]},set(v){${numeric ? 'owner.#$bcWrite(k,rows.get(this),v)' : 'column[rows.get(this)]=v'}}};
        }
        return {rows,descriptors};
     }`;
