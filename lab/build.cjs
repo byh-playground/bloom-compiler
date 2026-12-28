@@ -1,5 +1,5 @@
 const fs = require('node:fs'),
-    { compile, sha } = require('../compiler.cjs');
+    { compile } = require('../compiler.cjs');
 const file = 'BLOOM-Slime-Horde-v0.2-ABC.html',
     html = fs.readFileSync(file, 'utf8');
 const output = 'BLOOM-Slime-Horde-v0.3-ACD.html';
@@ -13,7 +13,11 @@ function build() {
     });
     if (
         report.status !== 'compiled' ||
-        sha(html) !== 'a3a39136e58366815895739a28eea14fb31bec0f49f0e9485bb9c1a9b83936d5'
+        !get('sourceB') ||
+        !A ||
+        !trial ||
+        !get('thread') ||
+        !html.includes('v0.2 ABC')
     ) {
         fs.writeFileSync(output, html);
         fs.writeFileSync(
@@ -32,7 +36,7 @@ function build() {
             () => '<script id=sourceD type=text/plain>\n' + code,
         )
         .replace('v0.2 ABC', 'v0.3 ACD')
-        .replace("B:'접근마다 검사', C:'제거할 때 무효화'", "C:'원본 클래스', D:'자동 변환 · 지연 생성'")
+        .replace("B:'접근마다 검사', C:'제거할 때 무효화'", "C:'원본 클래스', D:'접근자 자동 변환'")
         .replace("variant='C'", "variant='D'")
         .replaceAll("'ABC'", "'ACD'")
         .replace('A·B·C', 'A·C·D')

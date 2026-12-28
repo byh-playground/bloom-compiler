@@ -1,30 +1,42 @@
 # BLOOM Compiler
 
-게임 로직은 일반 JavaScript 클래스로 작성하고, 빌드할 때 검증된 유닛 연산을 필드별 배열 접근으로 바꿉니다.
+일반 JavaScript 클래스에서 유닛 조회와 필드 접근을 분석합니다. 최적화할 수 있는 메서드만 빌드할 때 바꾸고, 나머지 메서드는 원문으로 남깁니다.
 
-[슬라임 원본](examples/slime.js) · [변환기](compiler.cjs) · [지원 범위와 검증](docs/handoff.md)
+[슬라임 원본](examples/slime.js) · [컴파일러](compiler.cjs) · [지원 범위와 재현 방법](docs/handoff.md)
 
-## 실행
+## 바로 실행하기
 
-Node.js 24에서 아래 명령으로 시작합니다.
+Node.js 24에서 실행합니다.
 
 ```sh
 npm ci
 npm run check
 ```
 
-- `npm run build`는 `dist/slime.js`와 변환 내역 `dist/report.json`을 생성합니다. 기존 목업 A·C·D 비교 HTML도 lab에 생성합니다.
-- `node build.cjs --off`는 일반 클래스 원문을 그대로 출력합니다.
-- `npm run verify:large`는 10만 유닛의 320틱 전투를 비교합니다.
-- `npm run bench`는 별도 성능 실험입니다. 렌더링은 제외하며 결과는 `lab/times.json`에 저장합니다.
+생성된 `dist/slime.html`을 브라우저에서 열면 수동 배열 A, 클래스 원본 P, 자동 변환 E를 같은 전투로 비교할 수 있습니다. `dist/slime.js`와 `dist/report.json`에서 실행 코드와 메서드별 판정 이유를 확인할 수 있습니다.
 
-## 빌드에 연결
+## 빌드에 연결하기
 
 ```js
 const { compile } = require('bloom-compiler');
 const { code, report } = compile(source, { enabled: true });
+console.table(report.methods);
 ```
 
-로컬 패키지로 연결한 뒤 독립 스크립트 문자열을 넘깁니다. 변환할 수 없으면 `report.status`가 `original`이고 `code`는 입력과 같습니다. 빌드 결과를 실행하는 데 컴파일러가 필요하지 않습니다.
+로컬 패키지로 연결한 후 독립 스크립트 문자열을 넘깁니다. 출력은 별도 런타임 설치 없이 실행됩니다. `enabled: false`나 분석 실패 시 원문을 반환합니다.
 
-현재 전체 전투 변환은 슬라임 예제의 검토된 코드 구조에 한정됩니다. 임의의 게임을 받아 자동으로 안전성을 판정하는 기능은 아직 없습니다. 작은 숫자 연산 루프를 문법만으로 판정하는 [별도 실험](lab/plain-compiler.cjs)도 포함합니다.
+| 빌드 판정     | 동작                                                                                                                              |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| columns       | 필드별 배열을 생성합니다. 원본 메서드가 객체를 요청하면 그때 같은 데이터를 읽고 쓰는 인스턴스를 만듭니다.                         |
+| objects       | 원본 반복문이 유닛을 직접 조회하거나 생성·삭제를 변환할 수 없을 때 객체를 유지하고 안전한 메서드의 조회만 배열 접근으로 바꿉니다. |
+| accessors     | 기존 배열 래퍼에서 단순한 getter와 setter 쌍을 찾아 클래스 내부 접근을 바꿉니다.                                                  |
+| original 상태 | 공유 저장소의 계약을 확인하기 어렵거나 변환할 곳이 없으면 입력을 그대로 사용합니다.                                               |
+
+현재 필드별 변환 대상은 비공개 배열 하나에 같은 클래스의 인스턴스를 저장하고 비공개 메서드로 조회하는 구조입니다. 클래스명, 필드명, 전체 파일 지문과 게임 밸런스 값에 의존하지 않습니다.
+
+## 검증 명령
+
+- `npm run build`는 예제와 비교 HTML을 빌드합니다. `node build.cjs --off`는 JS 원문을 출력합니다.
+- `npm run verify:large`는 10만 유닛의 전투를 320틱 대조합니다.
+- `npm run bench`는 P·E·A의 순서를 바꿔 여섯 번 측정합니다.
+- `npm run bench -- --mixed`는 스냅샷 메서드가 원본으로 남는 경우를 양쪽 순서로 측정합니다.

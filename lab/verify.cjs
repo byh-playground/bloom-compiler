@@ -7,31 +7,21 @@ const cmp = compile(C),
 assert.equal(cmp.report.status, 'compiled');
 const app = fs.readFileSync(output, 'utf8');
 assert(app.includes('<script id=sourceD type=text/plain>\n' + D + '</script>'));
-for (const src of [
-    C.replace('return this.#data.x[', 'this.hits++; return this.#data.x['),
-    C + '\nUnitView.prototype.move=()=>{}',
-    C.replace('const actor = this.unit(i);', 'const actor = this.unit(i); this.erase(i);'),
-    C + '\nconst p=new Proxy({},{});',
-    C.replace('this.#data.x[this.#slot] = value', 'this.#data.x[this.#slot] = Math.abs(value)'),
-    C.replace('class UnitView', 'class NewView'),
-]) {
-    assert.notEqual(src, C);
-    let r = compile(src);
-    assert.equal(r.code, src);
-    assert.equal(r.report.status, 'original');
-}
+const dirty = C.replace('return this.#data.mass[', 'this.reads++; return this.#data.mass[');
+const guarded = compile(dirty);
+assert(guarded.code.includes('this.reads++'));
+assert(guarded.code.includes('this.mass -= part'));
 assert.equal(compile(C, { enabled: false }).code, C);
-console.log('6 modified sources and disabled mode kept original');
 const input = new Function(trial + ';return input')();
 const P = fs.readFileSync('../examples/slime.js', 'utf8'),
     E = fs.readFileSync('../dist/slime.js', 'utf8');
 assert.equal(E, compile(P).code);
 assert.equal(compile(P).report.status, 'compiled');
-assert(!E.includes('new Unit('));
+assert(E.includes('#$bcView'));
 assert.equal(compile(P, { enabled: false }).code, P);
 for (const changed of [
-    P.replace('2.35', '99'),
-    P.replace('this.mass - part', 'audit(this) - part'),
+    P.replace('x = 0;', 'x = Date.now();'),
+    P.replace('new Unit()', 'new Unit(1)'),
     P + ';Battle.prototype.step=null',
     P + '{',
 ]) {
@@ -41,10 +31,22 @@ for (const changed of [
 const tuned = P.replace('2.35', '3.1').replace('>= 20', '>= 25');
 const tunedBuild = compile(tuned);
 assert.equal(tunedBuild.report.status, 'compiled');
-const raw = { A, C, D, P, E };
+const mixed = require('./mixed.cjs').mixedInput(P);
+const mixedBuild = compile(mixed);
+assert.equal(mixedBuild.report.status, 'compiled');
+assert.equal(mixedBuild.report.methods.find((m) => m.name === 'pack').status, 'original');
+assert.equal(mixedBuild.report.methods.find((m) => m.name === 'step').status, 'compiled');
+const raw = { A, C, D, P, E, M: mixedBuild.code };
 function open(key) {
     let src = raw[key];
-    const field = key === 'A' ? 'this' : key === 'P' ? 'this.#units' : 'this.#data';
+    const field =
+        key === 'A'
+            ? 'this'
+            : key === 'P' || key === 'M'
+              ? 'this.#units'
+              : key === 'E'
+                ? '[this.#units,this.#$bcData,this.#$bcViews]'
+                : 'this.#data';
     return new Function(
         src.replace('class Battle {', 'class Battle { debug(){ return ' + field + '; }') + ';return Battle',
     )();
@@ -62,8 +64,7 @@ function verify(n, ticks, stage, kind, tech, custom) {
         )
             throw Error('mismatch ' + [n, k, t]);
     }
-    let tick = 0,
-        views = [];
+    let tick = 0;
     for (let t = 0; t < ticks; t++) {
         for (let b of bs) {
             (custom || input)(b, t);
@@ -72,7 +73,7 @@ function verify(n, ticks, stage, kind, tech, custom) {
         let a = bs[0],
             m = a.pack(out[0]);
         tick = a.tick;
-        for (let i of [1, 2, 3, 4]) {
+        for (let i of [1, 2, 3, 4, 5]) {
             let c = bs[i];
             for (let k of keys) assert.equal(a[k], c[k], k);
             assert.deepEqual(a.free, c.free);
@@ -83,22 +84,21 @@ function verify(n, ticks, stage, kind, tech, custom) {
             assert.equal(m, c.pack(i <= 2 ? out[i] : new Float32Array(out[i])));
             if (i === 4 && (n <= 500 || t % 40 === 0 || t === ticks - 1)) {
                 const units = bs[3].debug(),
-                    data = c.debug();
+                    [rows, data, handles] = c.debug();
+                assert(!handles.some(Boolean));
                 for (let id = 0; id < c.count; id++) {
                     const unit = units[id];
                     if (!unit) {
-                        assert.equal(data.type[id], 0);
+                        assert.equal(rows[id], 0);
                         continue;
                     }
                     for (const key of Object.keys(unit)) {
-                        if (!Object.is(unit[key], data[key === 'kind' ? 'type' : key][id])) throw Error([key, id, t]);
+                        if (!Object.is(unit[key], data[key][rows[id]])) throw Error([key, id, t]);
                     }
                 }
             }
             assert(Buffer.from(out[0], 0, m * 24).equals(Buffer.from(out[i], 0, m * 24)));
         }
-        if ([0, 29, 31, 80, 319].includes(t))
-            views.push([t, bs[2].debug().views.filter((x) => x && x !== true).length]);
         if (!a.enemy || a.mass[0] <= 0) break;
     }
     console.log(
@@ -110,7 +110,6 @@ function verify(n, ticks, stage, kind, tech, custom) {
             ally: bs[0].ally,
             enemies: bs[0].enemy,
             kills: bs[0].kills,
-            views,
         }),
     );
     for (let b of bs.slice(1, 3)) {
