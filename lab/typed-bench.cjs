@@ -65,6 +65,8 @@ async function run() {
     assert(m.passes.windows && m.passes.links && m.passes.indexFlow);
     const { createBattle } = await import(pathToFileURL(adapter));
     const manual = specialist();
+    if (process.argv.includes('--methods'))
+        return require('./method-bench.cjs')({ dir, adapter, n, ticks, rounds, compare, short });
     const engines = [compiled, manual].map((mod, i) => ({
         name: i ? 'manual' : 'compiled',
         times: [],

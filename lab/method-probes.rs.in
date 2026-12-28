@@ -1,0 +1,75 @@
+// Test-only. All probes run inside the original step, before simulation resumes.
+#[link(wasm_import_module = "env")]
+extern "C" {
+    fn stamp(event: i32);
+}
+impl World {
+    #[no_mangle]
+    extern "C" fn trace_ptr(&self) -> usize {
+        self.trace.as_ptr() as usize
+    }
+    #[no_mangle]
+    extern "C" fn reset_trace(&mut self, seed: u32) {
+        self.trace.clear();
+        self.sampler = seed;
+    }
+    #[no_mangle]
+    extern "C" fn trace_len(&self) -> usize {
+        self.trace.len()
+    }
+
+    #[inline(never)]
+    fn owner_build(&mut self) {
+        // Idempotent on the replay. Each call builds the same lists from scratch.
+        for _ in 0..5 {
+            unsafe {
+                stamp(0);
+            }
+            self.kernel_build();
+            unsafe {
+                stamp(1);
+            }
+        }
+    }
+    #[inline(never)]
+    fn owner_mapTargets(&mut self, grid: i32, field: i32) {
+        let event = if grid == 1 { 2 } else { 4 };
+        for _ in 0..5 {
+            unsafe {
+                stamp(event);
+            }
+            self.kernel_mapTargets(grid, field);
+            unsafe {
+                stamp(event + 1);
+            }
+        }
+    }
+    #[inline(always)]
+    fn owner_near(&mut self, i: i32, g: i32, d: f64, matching: bool) -> i32 {
+        let answer = self.kernel_near(i, g, d, matching);
+        self.trace.push([
+            i,
+            g,
+            d.to_bits() as i32,
+            (d.to_bits() >> 32) as i32,
+            matching as i32,
+            answer,
+        ]);
+        self.sampler = self.sampler.wrapping_mul(1664525).wrapping_add(1013904223);
+        if (self.sampler >> 25) == 0 {
+            // Repeated reads on the exact live state. No post-tick reconstruction.
+            // Hold time per sample high enough to amortize the clock crossing.
+            unsafe {
+                stamp(6);
+            }
+            for _ in 0..128 {
+                let result = std::hint::black_box(&mut *self).kernel_near(i, g, d, matching);
+                std::hint::black_box(result);
+            }
+            unsafe {
+                stamp(7);
+            }
+        }
+        answer
+    }
+}

@@ -172,6 +172,45 @@ module.exports = async function audit(dir) {
         'constructor(n){/** @bloom i32 */this.center=7;/** @bloom i32 */this.width=5;/** @bloom array i32 */this.head=Array.from({length:15},(_,i)=>i);/** @bloom array i32 */this.next=new Array(15).fill(-1);',
     );
     const opts = {};
+    const offsetFixture = scan.replace('constructor(n){', 'constructor(n){this.ids=new Uint16Array(1);').replace(
+        'scan(){',
+        `
+        inspect(i){
+            let pos=this.ids[i], offset=pos+1, j=0, total=0;
+            if ((j++ ? this.head : this.next)[offset]===-1) total+=10;
+            let heads=this.head;
+            if (heads[offset]===1) total+=20;
+            if (heads[offset]!==1) total+=40;
+            for(let k=0;k<heads.length;k++) total+=heads[k];
+            return total+j
+        }
+        /** @bloom optimize */ scan(){`,
+    );
+    await run('optional-base', offsetFixture, opts, (o) => [o.inspect(-1), o.inspect(0), o.inspect(1)]);
+    const dispatch = scan.replace('size=0;', '/** @bloom u8 */ size=0;').replace(
+        'scan(){',
+        `
+        select(i){
+            const code=this.#get(i).size;
+            const data=code===255?this.next:code===255?this.head:code===0?this.next:this.head;
+            return data[3]
+        }
+        /** @bloom optimize */ scan(){`,
+    );
+    await run('byte-select', dispatch, opts, (o) =>
+        Array.from({ length: 256 }, (_, i) => {
+            o.add(0, i);
+            return o.select(0);
+        }),
+    );
+    assert.match(require('node:fs').readFileSync(path.join(dir, 'byte-select', 'game.rs'), 'utf8'), /u8;\s*256\]/);
+    const single = add('truncate(i){return (this.#get(i).size/8)|0}').replace('size=0;', '/** @bloom f32 */ size=0;');
+    await run('single-truncation', single, opts, (o) =>
+        [...edge, 2147483520, -2147483520, 4294967808].map((x) => {
+            o.add(0, Math.fround(x * 8));
+            return o.truncate(0);
+        }),
+    );
     const checked = scan.replace(
         'scan(){',
         'matches(i){return this.head[i]===0} /** @bloom optimize */ different(i){return this.next[i]!==-1} /** @bloom optimize */ scan(){',
