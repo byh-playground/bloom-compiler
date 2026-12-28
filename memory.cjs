@@ -1,4 +1,5 @@
 'use strict';
+const { formats } = require('./formats.cjs');
 const { walk } = require('./ast.cjs');
 // Element formats are static. Only byte ranges and object identities are bound later.
 function arrayMemory(owner, selected) {
@@ -15,7 +16,7 @@ function arrayMemory(owner, selected) {
     function merge(a, b, node) {
         if (!a && !b) return;
         if (a?.type !== b?.type) return { type: 'ambiguous', storage: node.start };
-        return a;
+        return { ...a, fresh: false };
     }
     function assign(map, key, expr, node) {
         const value = describe(expr);
@@ -26,10 +27,7 @@ function arrayMemory(owner, selected) {
         if (n.type === 'ConditionalExpression') return merge(describe(n.consequent), describe(n.alternate), n);
         if (n.type === 'Identifier') return locals.get(n.name);
         if (field(n)) return fields.get(field(n));
-        if (
-            n.type === 'NewExpression' &&
-            /^(?:Uint(?:8|16|32)|Int(?:8|16|32)|Float(?:32|64)|Uint8Clamped)Array$/.test(n.callee.name)
-        ) {
+        if (n.type === 'NewExpression' && Object.hasOwn(formats, n.callee.name)) {
             const arg = n.arguments[0],
                 source =
                     arg?.property?.name === 'buffer'
@@ -37,12 +35,21 @@ function arrayMemory(owner, selected) {
                         : (arg?.type === 'Identifier' || field(arg)) && describe(arg)?.type === 'ArrayBuffer'
                           ? describe(arg)
                           : undefined;
-            return { type: n.callee.name, storage: source?.storage ?? n.start };
+            // An opaque argument may be an ArrayBuffer. Only numeric lengths and
+            // array literals unconditionally allocate a fresh backing store.
+            const fresh =
+                n.arguments.length === 1 &&
+                (arg.type === 'ArrayExpression' ||
+                    (arg.type === 'Literal' && typeof arg.value === 'number') ||
+                    (arg.type === 'BinaryExpression' && ['*', '-', '>>>', '|'].includes(arg.operator)));
+            return { type: n.callee.name, storage: source?.storage ?? n.start, ...(fresh ? { fresh: true } : {}) };
         }
         if (n.type === 'NewExpression' && n.callee.name === 'ArrayBuffer')
             return { type: 'ArrayBuffer', storage: n.start };
-        if (n.type === 'CallExpression' && ['subarray', 'fill'].includes(n.callee.property?.name))
-            return describe(n.callee.object);
+        if (n.type === 'CallExpression' && ['subarray', 'fill'].includes(n.callee.property?.name)) {
+            const desc = describe(n.callee.object);
+            return desc && n.callee.property.name === 'subarray' ? { ...desc, fresh: false } : desc;
+        }
     }
     for (const m of owner.body.body) {
         if (m.type === 'PropertyDefinition' && m.key.type === 'Identifier')
@@ -63,7 +70,7 @@ function arrayMemory(owner, selected) {
 }
 // This function is also serialized into standalone adapters. One region per
 // backing buffer, one identity per view object. Never copy unrelated bytes.
-function bindMemory(owner, names, arrayTypes = {}, formats = {}) {
+function bindMemory(owner, names, arrayTypes = {}, formats = {}, byCode = require('./formats.cjs').byCode) {
     const regions = [],
         views = [],
         buffers = new Map(),
@@ -72,7 +79,7 @@ function bindMemory(owner, names, arrayTypes = {}, formats = {}) {
         const value = owner[name];
         const plain = Array.isArray(value);
         const declared = Object.hasOwn(arrayTypes, name) ? arrayTypes[name] : null;
-        const expected = declared === 'i32' ? 'Int32Array' : 'Float64Array';
+        const expected = declared ? byCode[declared] : null;
         const type = formats[name] ?? (declared ? expected : null);
         if (!type) return null;
         if (plain && ((!declared && formats[name]) || (declared && type !== expected))) return null;
@@ -87,17 +94,18 @@ function bindMemory(owner, names, arrayTypes = {}, formats = {}) {
                 value.constructor !== globalThis[type])
         )
             return null;
+        const probe = plain ? new globalThis[type](1) : null;
         if (plain)
             for (let i = 0; i < value.length; i++)
                 if (
                     !Object.hasOwn(value, i) ||
                     typeof value[i] !== 'number' ||
-                    (declared === 'i32' && !Object.is(value[i] | 0, value[i]))
+                    !Object.is(((probe[0] = value[i]), probe[0]), value[i])
                 )
                     return null;
         const buffer = plain ? value : value.buffer,
             offset = plain ? 0 : value.byteOffset,
-            bytes = plain ? value.length * (declared === 'i32' ? 4 : 8) : value.byteLength;
+            bytes = plain ? value.length * globalThis[type].BYTES_PER_ELEMENT : value.byteLength;
         if (!buffers.has(buffer)) {
             buffers.set(buffer, regions.length);
             regions.push({ start: offset, end: offset + bytes, source: name, spans: [] });

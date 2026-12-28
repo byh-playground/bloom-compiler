@@ -2,12 +2,13 @@
 const fs = require('node:fs'),
     path = require('node:path');
 const { ProgramIR } = require('../ir.cjs');
-const storageTypes = { Float32Array: 'f32', Float64Array: 'f64', Uint8Array: 'u8', Int32Array: 'i32' };
+const { formats: storageTypes } = require('../formats.cjs');
 const { StaticIR, batches } = require('./static.cjs');
 const { walk } = require('../ast.cjs');
 const { specialize, indexPlan } = require('./specialize.cjs');
 const { windowPlan, renderWindow } = require('./window.cjs');
-const { plan, array, span, helpers, diagnostic } = require('./arrays.cjs');
+const { compatible, JoinStorage, plan, array, span, owned, typed, helpers, diagnostic } = require('./arrays.cjs');
+const { checkedLocal, cursor, changedInBlock, versionLoop } = require('./address.cjs');
 const { analyze } = require('./abi.cjs');
 const obj = (x, t = 'i32') => ({ x, t });
 
@@ -23,6 +24,17 @@ class WasmBackend {
                 : require('../scope.cjs').directives(input)?.isStatic
                   ? new StaticIR(input)
                   : new ProgramIR(input);
+        const joined = new Set();
+        for (;;) {
+            try {
+                return this.#emit(ir, joined);
+            } catch (e) {
+                if (!(e instanceof JoinStorage) || e.keys.every((k) => joined.has(k))) throw e;
+                for (const key of e.keys) joined.add(key);
+            }
+        }
+    }
+    #emit(ir, joined) {
         const { source } = ir;
         if (ir.scope.numericFallback) throw Error('Unsupported unstable numeric intrinsic');
         const { owner } = ir.layout;
@@ -34,8 +46,9 @@ class WasmBackend {
         const arrays = [...new Set([...(options.arrays ?? []), ...inferred])];
 
         const { table, id, abi } = analyze(ir, { ...options, arrays });
-        const { refs, typeOf } = plan(ir, abi, table, id);
+        const { refs, typeOf } = plan(ir, abi, table, id, joined);
         const hasSpans = abi.spans.length > 0;
+        const banks = Object.entries(abi.banks);
         // Only scalar exports can observe the distinction between undefined and NaN.
         abi.missing = !!arrays.length && abi.exports.some((e) => e.result === 'f64' && !e.output);
 
@@ -44,9 +57,10 @@ class WasmBackend {
         const schema = Object.fromEntries(
             fields.map((f) => [
                 f.name,
-                f.storage.type !== 'Array' && (f.storage.unknownWrites || f.evidence.updates.size)
-                    ? 'f64'
-                    : storageTypes[f.storage.type],
+                ir.scope.contracts.fieldTypes?.[f.name] ??
+                    (f.storage.type !== 'Array' && (f.storage.unknownWrites || f.evidence.updates.size)
+                        ? 'f64'
+                        : storageTypes[f.storage.type]),
             ]),
         );
         if ((!fields.length && !ir.constants) || Object.values(schema).includes(undefined))
@@ -112,6 +126,7 @@ class WasmBackend {
         const ident = (s) => 'js_' + s.replaceAll('$', '_');
         const cast = (v, t) => {
             if (v.t === t) return v.x;
+            if (t === 'u8' && v.t === 'f64') return '(to_int32(' + v.x + ') as u8)';
             if (v.t === 'i32' && t === 'usize') return '((' + v.x + ') as usize)';
             if (t === 'bool') {
                 if (array(v.t)) return '({let _=' + v.x + ';true})';
@@ -177,10 +192,15 @@ class WasmBackend {
 
                 if (!array(a.t)) diagnostic(ir, n, 'unresolved element type');
                 const vec = 'self.grid[' + a.x + ' as usize]';
-                const offset = index.t === 'f64' ? 'grid_index(' + index.x + ')' : cast(index, 'i32') + ' as usize';
-                if (span(a.t)) {
+                const offset =
+                    index.offset ??
+                    (index.t === 'f64' ? 'grid_index(' + index.x + ')' : cast(index, 'i32') + ' as usize');
+                if (typed(a.t)) {
                     const id = a.x + ' as usize';
-                    return obj('self.load_' + a.t + '(' + id + ',' + offset + ')', 'f64');
+                    const read = obj('self.load_' + a.t + '(' + id + ',' + offset + ')', 'f64');
+                    if (a.t === 'own_u16' || a.t === 'own_u8')
+                        read.smallRead = 'self.' + a.t + '[' + id + '].get(' + offset + ').map(|v| *v as i64)';
+                    return read;
                 }
                 const item = vec + '.get(' + offset + ')';
                 if (gridType === 'i32') {
@@ -210,6 +230,8 @@ class WasmBackend {
                 return obj('self.state_' + key, abi.state[key]);
             }
             const slot = boundSlot ?? (root === 'this' ? obj('unit_slot', 'slot') : expr(n.object));
+            if (key === 'length' && owned(slot.t))
+                return obj('(self.' + slot.t + '[' + slot.x + ' as usize].len() as f64)', 'f64');
             if (key === 'length' && span(slot.t)) return obj('(self.spans[' + slot.x + ' as usize].len as f64)', 'f64');
             if (key === 'length' && ['stack', 'grid'].includes(slot.t))
                 return obj(
@@ -264,7 +286,7 @@ class WasmBackend {
                         '[row as usize] as f64}else{f64::NAN}})',
                     'f64',
                 );
-            return obj(value, 'f64');
+            return { ...obj(value, 'f64'), single: ref.t === 'f32' ? ref.x : undefined };
         }
         const paired = (entry, type) => abi.missing && type === 'f64' && !abi.exports.some((e) => e.key === entry.key);
         function call(n) {
@@ -293,7 +315,7 @@ class WasmBackend {
                 fail(n);
             }
             if (array(receiver?.t) && name === 'fill' && args.length === 1)
-                return span(receiver.t)
+                return typed(receiver.t)
                     ? obj(
                           'self.fill_' + receiver.t + '(' + receiver.x + ' as usize,' + cast(args[0], 'f64') + ')',
                           '()',
@@ -401,6 +423,23 @@ class WasmBackend {
                     if (op === '**' && n.right.value === 2) return obj('sq(' + cast(a, 'f64') + ')', 'f64');
                     if (!['&', '|', '+', '-', '*', '/', '%', '==', '!=', '<', '>', '<=', '>='].includes(op)) fail(n);
 
+                    // A power-of-two division of an f32 only changes the exponent.
+                    // Underflow cannot affect truncation. Preserve the JS wrapping
+                    // slow path for inputs outside signed range.
+                    if (
+                        precision &&
+                        op === '/' &&
+                        a.single &&
+                        b.t === 'i32' &&
+                        n.right.value > 0 &&
+                        Number.isInteger(Math.log2(n.right.value)) &&
+                        ['|', '&'].includes(spec.entry.parents?.get(n)?.operator)
+                    ) {
+                        return {
+                            ...obj('(' + a.x + ' / ' + cast(b, 'f64') + ')', 'f64'),
+                            single: '(' + a.single + ' / ' + n.right.value + '_f32)',
+                        };
+                    }
                     // JS bitwise operators consume the low 32 bits. A sum or
                     // difference of two signed i32 values is exact in Number.
                     const parent = spec.entry.parents?.get(n);
@@ -414,7 +453,12 @@ class WasmBackend {
                         return obj('(' + a.x + ').wrapping_' + (op === '+' ? 'add' : 'sub') + '(' + b.x + ')', 'i32');
                     }
                     if (op === '&' || op === '|') {
-                        const int = (v) => (v.t === 'f64' ? 'to_int32(' + v.x + ')' : cast(v, 'i32'));
+                        const int = (v) =>
+                            v.single
+                                ? 'to_int32_single(' + v.single + ')'
+                                : v.t === 'f64'
+                                  ? 'to_int32(' + v.x + ')'
+                                  : cast(v, 'i32');
                         return obj('(' + int(a) + op + int(b) + ')', 'i32');
                     }
                     const t =
@@ -430,6 +474,7 @@ class WasmBackend {
                     let a = expr(n.consequent),
                         b = expr(n.alternate),
                         t = wide(a, b);
+                    compatible(a.t, b.t, n);
                     if ((array(a.t) || array(b.t)) && a.t !== b.t)
                         diagnostic(ir, n, 'conflicting array types ' + a.t + ' and ' + b.t);
                     return obj(
@@ -450,7 +495,7 @@ class WasmBackend {
                             ';' +
                             dst.x +
                             n.operator[0] +
-                            (dst.t === 'f64' ? '=1.0;' : '=1;') +
+                            (['f32', 'f64'].includes(dst.t) ? '=1.0;' : '=1;') +
                             ((precision || lifetime) && dst.t === 'i32' ? 'prev})' : 'prev as f64})'),
                         (precision || lifetime) && dst.t === 'i32' ? 'i32' : 'f64',
                     );
@@ -499,9 +544,36 @@ class WasmBackend {
                     if (!['=', '+=', '-=', '*=', '/=', '%='].includes(n.operator)) fail(n);
                     if (n.left.computed) {
                         const arr = expr(n.left.object);
-                        if (span(arr.t)) {
-                            const index = cast(expr(n.left.property), 'f64'),
+                        if (typed(arr.t)) {
+                            const pos = expr(n.left.property),
+                                index =
+                                    pos.offset ??
+                                    (pos.t === 'i32' ? cast(pos, 'usize') : 'grid_index(' + cast(pos, 'f64') + ')'),
                                 rhs = expr(n.right);
+                            // A checked integer is exact. On a missing load, ToInt32(NaN) is zero.
+                            if (
+                                n.operator === '=' &&
+                                spec.entry.parents.get(n)?.type === 'ExpressionStatement' &&
+                                owned(arr.t) &&
+                                /^own_[iu]/.test(arr.t) &&
+                                (rhs.t === 'i32' || rhs.raw)
+                            ) {
+                                const value = rhs.raw ? rhs.raw + '.unwrap_or(0)' : rhs.x;
+                                return obj(
+                                    '({let id=' +
+                                        arr.x +
+                                        ' as usize;let idx=' +
+                                        index +
+                                        ';let v=' +
+                                        value +
+                                        ';if let Some(p)=self.' +
+                                        arr.t +
+                                        '[id].get_mut(idx){*p=v as ' +
+                                        arr.t.slice(4) +
+                                        ';}})',
+                                    '()',
+                                );
+                            }
                             const value =
                                 n.operator === '='
                                     ? rhs.x
@@ -510,9 +582,9 @@ class WasmBackend {
                             return obj(
                                 '({let view_id=' +
                                     arr.x +
-                                    ' as usize;let idx=grid_index(' +
+                                    ' as usize;let idx=' +
                                     index +
-                                    ');let v=' +
+                                    ';let v=' +
                                     value +
                                     ';self.store_' +
                                     arr.t +
@@ -523,15 +595,18 @@ class WasmBackend {
                             );
                         }
                         if (arr.t === 'grid' && n.operator !== '=') {
-                            const index = cast(expr(n.left.property), 'f64'),
+                            const pos = expr(n.left.property),
+                                index =
+                                    pos.offset ??
+                                    (pos.t === 'i32' ? cast(pos, 'usize') : 'grid_index(' + cast(pos, 'f64') + ')'),
                                 rhs = cast(expr(n.right), 'f64');
                             const store = gridType === 'i32' ? 'to_int32(v)' : 'v';
                             return obj(
                                 '({let bank=' +
                                     arr.x +
-                                    ' as usize;let idx=grid_index(' +
+                                    ' as usize;let idx=' +
                                     index +
-                                    ');let old=self.grid[bank].get(idx).map_or(f64::NAN,|x| *x as f64);let v=old' +
+                                    ';let old=self.grid[bank].get(idx).map_or(f64::NAN,|x| *x as f64);let v=old' +
                                     n.operator[0] +
                                     '(' +
                                     rhs +
@@ -543,7 +618,8 @@ class WasmBackend {
                         }
                         if (n.operator !== '=') fail(n);
                         if (!['grid', 'buffer'].includes(arr.t)) fail(n);
-                        const index = cast(expr(n.left.property), 'usize'),
+                        const pos = expr(n.left.property),
+                            index = pos.offset ?? cast(pos, 'usize'),
                             rhs = expr(n.right);
                         const dst = arr.t === 'grid' ? 'self.grid[' + arr.x + ' as usize]' : 'self.buf';
                         return obj(
@@ -561,6 +637,7 @@ class WasmBackend {
                     }
                     const { dst, prefix } = target(n.left);
                     let r = expr(n.right);
+                    compatible(dst.t, r.t, n);
                     if ((array(dst.t) || array(r.t)) && (dst.t !== r.t || n.operator !== '='))
                         diagnostic(ir, n, 'invalid array reassignment');
                     if (n.operator !== '=') {
@@ -623,7 +700,11 @@ class WasmBackend {
                 const a = expr(n.object);
                 if (array(a.t)) {
                     const dense = a.t === 'grid';
-                    const len = dense ? 'self.grid[id].len()' : 'self.spans[id].len';
+                    const len = dense
+                        ? 'self.grid[id].len()'
+                        : owned(a.t)
+                          ? 'self.' + a.t + '[id].len()'
+                          : 'self.spans[id].len';
                     const load = dense
                         ? 'self.grid[id].get(i).map_or(f64::NAN,|v| *v as f64)'
                         : 'self.load_' + a.t + '(id,i)';
@@ -660,10 +741,15 @@ class WasmBackend {
                                 locals.set(key, val);
                                 return '';
                             }
+                            if (precision && (!mutated.has(key) || !changedInBlock(d, spec))) {
+                                const checked = checkedLocal(d, val, locals, expr, ident(key));
+                                if (checked) return checked;
+                            }
                             const stable = precision && val.t === 'i32' && !mutated.has(key);
                             const t =
                                 narrow.has(d) ||
                                 limits.has(d) ||
+                                (precision && mutated.has(key) && cursor(d, spec, typeOf)) ||
                                 stable ||
                                 reverse.has(d) ||
                                 (zeroExit.has(d.init?.expression) && val.t === 'i32') ||
@@ -712,19 +798,31 @@ class WasmBackend {
                             upd = expr(n.update).x;
                         let old = label;
                         label = "'body" + loopId++;
+                        const body = stmt(n.body);
+                        const count = n.test?.right?.value;
+                        if (
+                            precision &&
+                            indices.has(n.init.declarations[0]) &&
+                            Number.isInteger(count) &&
+                            count > 1 &&
+                            count <= 4 &&
+                            body.length <= 4800 &&
+                            !body.includes('_loop:')
+                        ) {
+                            const name = ident(n.init.declarations[0].id.name);
+                            const block =
+                                label +
+                                '_loop:{' +
+                                Array.from(
+                                    { length: count },
+                                    (_, i) => '{let ' + name + '=' + i + '_i32;' + label + ':{' + body + '}}',
+                                ).join('') +
+                                '}';
+                            label = old;
+                            return block;
+                        }
                         let result =
-                            '{' +
-                            init +
-                            label +
-                            '_loop: while ' +
-                            cond +
-                            '{' +
-                            label +
-                            ':{' +
-                            stmt(n.body) +
-                            '}' +
-                            upd +
-                            ';}}';
+                            '{' + init + label + '_loop: while ' + cond + '{' + label + ':{' + body + '}' + upd + ';}}';
                         label = old;
                         const plan = enableWindows && windowPlan(n, ir, ranges, links, locals);
                         if (plan) {
@@ -734,7 +832,9 @@ class WasmBackend {
                             prefetched.delete(plan.head);
                             result = renderWindow(plan, inner, result);
                         }
-                        return result;
+                        return precision && indices.has(n.init.declarations[0])
+                            ? versionLoop(n, ir, refs, abi, result)
+                            : result;
                     });
                 case 'ContinueStatement':
                     return 'break ' + label + ';';
@@ -828,6 +928,12 @@ class WasmBackend {
             .replace(
                 'GRID_FIELDS',
                 (abi.missing ? 'missing:bool,' : '') +
+                    banks
+                        .map(
+                            ([k, v]) =>
+                                k + ':[Vec<' + (k === 'own_clamped' ? 'u8' : k.slice(4)) + '>;' + v.length + '],',
+                        )
+                        .join('') +
                     (hasSpans ? 'spans:Vec<Span>,storage:Vec<Vec<u8>>,' : '') +
                     (fixed
                         ? 'grid:[Vec<' + gridType + '>;' + abi.dense.length + '],used:usize'
@@ -840,6 +946,7 @@ class WasmBackend {
             .replace(
                 'GRID_INIT',
                 (abi.missing ? 'missing:false,' : '') +
+                    banks.map(([k]) => k + ':std::array::from_fn(|_|vec![]),').join('') +
                     (hasSpans ? 'spans:vec![],storage:vec![],' : '') +
                     (fixed ? 'grid:std::array::from_fn(|_|vec![]),used:0' : 'grid:vec![]'),
             )
@@ -876,7 +983,8 @@ class WasmBackend {
             rust:
                 rust +
                 (abi.missing ? 'impl World {#[no_mangle] extern "C" fn is_missing(&self)->bool{self.missing}}' : '') +
-                (hasSpans ? fs.readFileSync(path.join(__dirname, 'spans.rs.in'), 'utf8') + helpers(refs) : ''),
+                (hasSpans ? fs.readFileSync(path.join(__dirname, 'spans.rs.in'), 'utf8') : '') +
+                helpers(refs),
             ir: ir.summary(),
             store: ir.layout.store,
             owner: owner.id.name,

@@ -1,4 +1,4 @@
-# v0.12 WASM 계약 주석
+# v0.13 WASM 계약 주석
 
 [슬라임](../examples/slime.js)과 [Orbit](../examples/orbit.js)의 빌드 호출은 같습니다.
 
@@ -26,7 +26,7 @@ WASM만 만들 때는 `build(source, 'dist/game')`으로 충분합니다. 실행
 | `/** @bloom host */`                             | JS에 남길 입력 메서드                    | input                                                               |
 | `/** @bloom output f32 */`                       | optimize 주석 바로 위                    | pack                                                                |
 
-[공통 IR](../ir.cjs)의 contracts와 manifest의 abi에서 선언 및 출력 폭·상한을 확인할 수 있습니다. 기본값은 매번 복제합니다. 일반 배열은 i32 또는 f64로 선언합니다. 같은 월드에서 두 타입과 자동으로 감지한 숫자 TypedArray 뷰를 함께 쓸 수 있습니다.
+[공통 IR](../ir.cjs)의 contracts와 manifest의 abi에서 선언 및 출력 폭·상한을 확인할 수 있습니다. 기본값은 매번 복제합니다. 일반 배열은 i8, u8, clamped, i16, u16, i32, u32, f32, f64를 지원합니다. 엔티티 필드에는 i32, f32, f64, u8을 명시할 수 있습니다. [타입별 저장과 실측](typed-storage.md)을 참고하세요.
 
 ## 혼합 메모리와 이전 설정 이관
 

@@ -66,7 +66,7 @@ function specialize(ir, schema, options) {
         counters = new Set();
     if (precision)
         for (const f of ir.fields.values()) {
-            if (schema[f.name] === 'f64' && byteInvariant(f, ir)) {
+            if (!ir.scope.contracts.fieldTypes?.[f.name] && schema[f.name] === 'f64' && byteInvariant(f, ir)) {
                 schema[f.name] = 'u8';
                 bytes.push(f.name);
             }
