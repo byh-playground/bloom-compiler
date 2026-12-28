@@ -1,6 +1,6 @@
 {
     "name": "bloom-compiler",
-    "version": "0.9.0",
+    "version": "0.10.0",
     "private": true,
     "main": "compiler.cjs",
     "scripts": {
@@ -17,7 +17,7 @@
         "bench:pinmori": "node --experimental-vm-modules lab/pinmori.cjs",
         "pretest": "npm run build",
         "verify:large": "npm run build && cd lab && node verify.cjs --large",
-        "test": "cd lab && node opt-in.cjs && node ir.cjs && node selection.cjs && node cache.cjs && node numeric.cjs && node contracts.cjs && node plain-compiler.cjs && node verify.cjs && node fallback.cjs && node smoke.cjs",
+        "test": "cd lab && node opt-in.cjs && node inline.cjs && node ir.cjs && node selection.cjs && node cache.cjs && node numeric.cjs && node contracts.cjs && node plain-compiler.cjs && node verify.cjs && node fallback.cjs && node smoke.cjs",
         "check": "prettier --check . && eslint . && npm test",
         "paired": "cd lab && node --expose-gc paired.cjs",
         "memory": "cd lab && node memory.cjs",

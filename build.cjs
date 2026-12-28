@@ -3,7 +3,7 @@ const { compile } = require('./compiler.cjs');
 const source = fs.readFileSync('examples/slime.js', 'utf8');
 const both = process.argv.includes('--both');
 if (both) fs.rmSync('dist/ir.json', { force: true });
-const built = both ? require('./lab/slime.cjs').build(source) : null;
+const built = both ? require('./wasm/build.cjs').build(source, 'dist/wasm', {}, 'slime') : null;
 const input = built?.ir ?? source;
 const { code, report } = compile(input, {
     ranges: !process.argv.includes('--no-ranges'),

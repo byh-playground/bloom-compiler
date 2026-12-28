@@ -21,7 +21,16 @@ function resultType(n, resolve) {
 // external buffers and methods retained in the host.
 function analyze(
     ir,
-    { entryPoints, constructorDefaults = [], arrays = [], stacks = [], host = [], outputs = {}, integers = [] } = {},
+    {
+        entryPoints,
+        constructorDefaults = [],
+        arrays = [],
+        stacks = [],
+        host = [],
+        outputs = {},
+        outputLimits = {},
+        integers = [],
+    } = {},
 ) {
     const entries = [...ir.methods.values()].filter((m) => m.node.kind !== 'constructor');
     for (const name of host) {
@@ -176,7 +185,9 @@ function analyze(
         if (!entries.some((e) => !e.entity && e.name === k)) throw Error('Unsupported boundary ' + k);
     for (const k of host) {
         const m = entries.find((e) => !e.entity && e.name === k);
-        walk(m.node.value.body, (v, p) => {
+        walk(m.node.value, (v, p) => {
+            if (v.type === 'ThisExpression' && (p.type !== 'MemberExpression' || p.object !== v))
+                throw Error('Unsupported host alias');
             if (v.type !== 'MemberExpression' || v.object.type !== 'ThisExpression') return;
             if (
                 v.computed ||
@@ -197,12 +208,20 @@ function analyze(
             defaults[s.entry.name] = s.entry.node.value.params.map(
                 (p) => p.right?.value ?? ir.constants?.get(p.right?.property?.name) ?? null,
             );
-            return { name: s.entry.name, key: s.key, signature: s.signature, result: s.result, output: s.output };
+            return {
+                name: s.entry.name,
+                key: s.key,
+                signature: s.signature,
+                result: s.result,
+                output: s.output,
+                limit: outputLimits[s.entry.name],
+            };
         });
-    if (entryPoints?.some((k) => !exports.some((s) => s.name === k))) throw Error('Unsupported entry point');
+    if ((entryPoints ?? ir.scope.names).some((k) => !exports.some((s) => s.name === k)))
+        throw Error('Unsupported entry point or missing @bloom output f32');
     for (const name of host) {
         const m = entries.find((e) => !e.entity && e.name === name);
-        walk(m.node.value.body, (v) => {
+        walk(m.node.value, (v) => {
             if (
                 v.type === 'CallExpression' &&
                 v.callee.object?.type === 'ThisExpression' &&

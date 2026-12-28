@@ -19,19 +19,10 @@ const { compile, ProgramIR } = require('./compiler.cjs');
 const source = require('node:fs').readFileSync('examples/orbit.js', 'utf8');
 const ir = new ProgramIR(source);
 const js = compile(ir);
-const wasm = build(ir, 'dist/orbit', { outputs: { draw: 3 } });
+const wasm = build(ir, 'dist/orbit');
 ```
 
-`dist/orbit/game.mjs`가 내보내는 `createOrbit(module, size)`에 WebAssembly.Module과 생성자 인수를 전달합니다. `null` 모듈이면 원본 JS로 실행합니다. 옵션은 게임의 입출력과 데이터 경계를 기술합니다.
-
-| 옵션                | 의미                                                                                  |
-| ------------------- | ------------------------------------------------------------------------------------- |
-| outputs             | Float32Array에 연속 기록하고 개수를 반환하는 메서드별 개체당 원소 수                  |
-| arrays              | 고정 길이 수치 배열 이름. [TypedArray와 공유 뷰](../docs/array-memory.md)는 자동 추론 |
-| stacks              | 풀 용량 이하의 i32 인덱스 스택 이름                                                   |
-| host                | JS에서 실행할 입력 메서드. 공유 스칼라와 내보낸 메서드만 접근                         |
-| constructorDefaults | 어댑터에서 생략된 생성자 인수에 적용할 기본값. null은 그대로 생략                     |
-| integers            | 사용자가 i32 범위를 보증하는 소유자 필드                                              |
+`dist/orbit/game.mjs`가 내보내는 `createOrbit(module, size)`에 WebAssembly.Module과 생성자 인수를 전달합니다. `null` 모듈이면 원본 JS로 실행합니다. [타입과 메모리 계약](../docs/contracts.md)은 소스 주석으로 지정합니다.
 
 [분석기](abi.cjs)가 소유자 상태, 메서드 호출 규약과 반환형을 구합니다. [생성기](emit.cjs)는 공통 IR의 슬롯 생성·삭제, 필드 및 참조를 사용합니다. 범위를 증명할 수 없는 수치 열은 f64를 사용합니다. [런타임](runtime.rs.in)은 생존 비트, 열, 배열, 스택과 출력 메모리를 할당합니다. 원본 생성자는 JS에서 한 번 실행하며 초기값을 표현할 수 없으면 JS 인스턴스를 반환합니다. 한 인스턴스가 한 월드를 소유합니다.
 
@@ -55,9 +46,7 @@ const result = build(source, 'dist/batch');
 - `precision`은 모든 쓰기, 내부 호출 인수와 감소 직전의 조건을 검사합니다. 범위를 증명한 정수는 바이트로 저장하고 인덱스 연산은 i32로 유지합니다. 0에서도 감소할 수 있는 필드는 f64를 유지합니다.
 - `lifetime`은 배열 수를 고정하고, 출력 위치와 역순 순회 인덱스를 분석합니다. 선택적 읽기가 있는 열은 슬롯을 지울 때 비웁니다. 0과 빈 슬롯이 같은 결과를 내는 조건에서만 바이트 열의 0으로 검사를 대신합니다. 다른 경우에는 생존 배열을 조회합니다. Rust의 배열 경계 검사는 유지합니다.
 
-게임별 선언은 [실험 설정](../lab/slime.cjs)에 둡니다. `entryPoints`는 외부 호출을 허용하는 메서드입니다. 설정하면 이 목록과 JS에 남긴 host 메서드만 외부에서 사용합니다. 나머지는 내부 호출 분석 대상입니다. 생략하면 기존 내보내기 규칙을 사용합니다.
-
-`indexArrays: true`는 독립된 수치 배열을 부호 있는 32비트 정수 배열로 선언합니다. TypedArray 선언이 추론되면 뷰별 타입이 우선하며 월드 전체의 i32 배열 최적화는 끕니다. `indexFields`와 `indexState`는 각각 엔티티와 소유자의 정수 필드 목록입니다. 이 선언은 개발자가 보증하는 입력 조건입니다. 초기값을 그대로 옮길 수 없으면 원본 JS를 사용합니다. 실행 중 쓰기, 반복문의 경계·증분·중간 계산까지 i32 범위를 지켜야 합니다. 실행 중 자동 확장은 제공하지 않습니다. 정수 조건을 보장할 수 없으면 해당 옵션을 생략하세요.
+[슬라임 예제](../examples/slime.js)는 정수 범위가 보장되는 필드와 배열에만 i32 계약을 붙였습니다. 실행 중 쓰기, 반복문의 경계·증분·중간 계산까지 i32 범위를 지켜야 합니다. 실행 중 자동 확장은 제공하지 않습니다.
 
 ## 실행 엔진 자동 선택
 

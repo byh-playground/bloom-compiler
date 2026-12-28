@@ -3,24 +3,24 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { example, options } = require('./slime.cjs');
+const { example } = require('./slime.cjs');
 const input = require('./replay.cjs');
 const { compile } = require('../compiler.cjs');
 const root = path.resolve(process.env.BLOOM_BASELINE);
 const original = fs.readFileSync(path.join(root, 'examples/slime.js'), 'utf8');
-const strip = (s) => s.replace(/^ *\/\*\* @bloom (?:entity|optimize) \*\/\n/gm, '');
-assert.equal(strip(example), original);
+const strip = (s) => s.replace(/^ *\/\*\* @bloom [^\n]*? \*\/\n/gm, '');
+assert.equal(strip(example), strip(original));
 const html = 'lab/BLOOM-Slime-Horde-v0.2-ABC.html';
 assert.equal(
     strip(fs.readFileSync(path.join(__dirname, '..', html), 'utf8')),
-    fs.readFileSync(path.join(root, html), 'utf8'),
+    strip(fs.readFileSync(path.join(root, html), 'utf8')),
 );
-assert.equal(compile(original).code, original);
+assert.equal(compile(strip(original)).code, strip(original));
 const previous = require(path.join(root, 'compiler.cjs')).compile(original);
 const next = compile(example);
 assert.equal(previous.report.mode, 'columns');
 assert.equal(next.report.mode, 'columns');
-assert.equal(strip(next.code), previous.code);
+assert.equal(strip(next.code), strip(previous.code));
 async function wasm(b, src, dir, config) {
     const { adapter, module } = b.build(src, dir, config, 'slime');
     const { createBattle } = await import(pathToFileURL(adapter));
@@ -44,7 +44,7 @@ async function run(dir) {
         path.join(dir, 'prev'),
         require(path.join(root, 'lab/slime.cjs')).options,
     );
-    const current = await wasm(require('../wasm/build.cjs'), example, path.join(dir, 'now'), options);
+    const current = await wasm(require('../wasm/build.cjs'), example, path.join(dir, 'now'));
     console.log(
         'Only annotations added. Stripped JS identical. WASM byte identical:',
         old.binary.equals(current.binary),

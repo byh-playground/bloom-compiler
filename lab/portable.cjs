@@ -5,7 +5,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { build } = require('../wasm/build.cjs');
 const { WasmBackend } = require('../wasm/emit.cjs');
-const { example, options } = require('./slime.cjs');
+const { example } = require('./slime.cjs');
 const source = `/** @bloom entity */
 class Grain{
  size=0;
@@ -81,9 +81,19 @@ async function test(dir) {
     ];
     const rename = (k) => (names.includes(k) ? 'item' + names.indexOf(k) : k);
     const renamed = example.replace(/\b\w+\b/g, rename);
-    const renamedOptions = JSON.parse(JSON.stringify(options).replace(/\b\w+\b/g, rename));
-    const other = build(renamed, path.join(dir, 'renamed'), renamedOptions);
+    const other = build(renamed, path.join(dir, 'renamed'));
     const create = (await import(pathToFileURL(other.adapter)))['create' + rename('Battle')];
+    for (const tech of [[0, 0, 0.25], [0, 0, 2147483648], [0, 0].concat(new Array(1)), [0, 0, -0]])
+        assert(!create(other.module, 10, 0, tech, 0).columns);
+    const one = create(null, 10);
+    one.tech[0] = 99;
+    assert.equal(create(null, 10).tech[0], 0);
+    const bounded = create(other.module, 10);
+    assert.throws(() => {
+        bounded.count = 0.5;
+    }, RangeError);
+    bounded.count = bounded.cap + 1;
+    assert.throws(() => bounded[rename('pack')](), RangeError);
     for (const args of [[200], [100, 1, [1, 2, 1], 2], [0, 0, [0, 0, 0], 1]]) {
         const ref = create(null, ...args),
             candidate = create(other.module, ...args);

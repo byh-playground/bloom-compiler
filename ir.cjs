@@ -181,6 +181,7 @@ class ProgramIR {
         return {
             version: 2,
             roots: this.scope.names,
+            contracts: this.scope.contracts,
             arrays: this.arrays.map((a) => ({ ...a })),
             fields: Object.fromEntries([...this.fields].map(([k, f]) => [k, f.storage.type])),
             methods: [...this.methods.values()].map((m) => ({

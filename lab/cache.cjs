@@ -1,12 +1,12 @@
 const assert = require('node:assert/strict');
 const { selectWorld, selectBatches } = require('../wasm/select.cjs');
 const { WasmBackend } = require('../wasm/emit.cjs');
-const { example, options } = require('./slime.cjs');
-const { passes } = new WasmBackend(options).generate(example);
+const { example } = require('./slime.cjs');
+const { passes } = new WasmBackend().generate(example);
 assert.equal(passes.windows, 1);
 assert(passes.indexFlow > 0);
-assert.equal(new WasmBackend({ ...options, windows: false, indexFlow: false }).generate(example).passes.windows, 0);
-assert.equal(new WasmBackend(options).generate(example.replace('b = j;', 'b = j; g[k]=j;')).passes.windows, 0);
+assert.equal(new WasmBackend({ windows: false, indexFlow: false }).generate(example).passes.windows, 0);
+assert.equal(new WasmBackend().generate(example.replace('b = j;', 'b = j; g[k]=j;')).passes.windows, 0);
 const data = new Map();
 const storage = { getItem: (k) => data.get(k), setItem: (k, v) => data.set(k, v), removeItem: (k) => data.delete(k) };
 const model = { jsPerRow: 100, wasmPerRow: 60, transferPerRow: 50, boundary: 512 };

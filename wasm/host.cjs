@@ -14,6 +14,23 @@ function factory(Owner, manifest, copyRows, bindMemory) {
         const supported = (v, t) =>
             t === 'bool' ? typeof v === 'boolean' : typeof v === 'number' && Object.is(new types[t]([v])[0], v);
         if (!cap || fields.some(([k, t]) => initial[k] !== undefined && !supported(initial[k], t))) return initial;
+        const dense = (a, integral) => {
+            for (let i = 0; i < a.length; i++) {
+                if (!Object.hasOwn(a, i)) return false;
+                const value = a[i];
+                if (typeof value !== 'number' || (integral && !Object.is(value | 0, value))) return false;
+            }
+            return true;
+        };
+        const declared = manifest.ir.contracts;
+        if (
+            declared?.arrays?.some(
+                (k) =>
+                    !Array.isArray(initial[k]) &&
+                    !(initial[k] instanceof (declared.indexArrays ? Int32Array : Float64Array)),
+            )
+        )
+            return initial;
         const layout = abi.views ? bindMemory(initial, abi.arrays) : null;
         if (abi.views && !layout) return initial;
         if (
@@ -21,16 +38,9 @@ function factory(Owner, manifest, copyRows, bindMemory) {
                 abi.arrays.some(
                     (k) =>
                         (!Array.isArray(initial[k]) && !(initial[k] instanceof types[manifest.passes.gridType])) ||
-                        !initial[k].every(
-                            (v) => typeof v === 'number' && (manifest.passes.gridType !== 'i32' || Object.is(v | 0, v)),
-                        ),
+                        !dense(initial[k], manifest.passes.gridType === 'i32'),
                 )) ||
-            abi.stacks.some(
-                (k) =>
-                    !Array.isArray(initial[k]) ||
-                    initial[k].length > cap ||
-                    !initial[k].every((v) => Object.is(v | 0, v)),
-            )
+            abi.stacks.some((k) => !Array.isArray(initial[k]) || initial[k].length > cap || !dense(initial[k], true))
         )
             return initial;
         const seen = new Set(),
@@ -108,6 +118,7 @@ function factory(Owner, manifest, copyRows, bindMemory) {
             Object.defineProperty(world, k, {
                 get: () => (t === 'bool' ? Boolean(m['get_' + i](w)) : m['get_' + i](w)),
                 set: (v) => {
+                    if (t === 'i32' && !Object.is(v | 0, v)) throw RangeError('Invalid i32 ' + k);
                     m['set_' + i](w, v);
                 },
             });
@@ -117,6 +128,11 @@ function factory(Owner, manifest, copyRows, bindMemory) {
             const fn = m[s.key];
             world[s.name] = s.output
                 ? function (out = world.out) {
+                      if (s.limit) {
+                          const limit = world[s.limit];
+                          if (!Number.isSafeInteger(limit) || limit < 0 || limit > cap)
+                              throw RangeError('Invalid output bound ' + s.name);
+                      }
                       const count = fn(w);
                       if (out !== world.out) out.set(world.out.subarray(0, count * s.output));
                       return count;

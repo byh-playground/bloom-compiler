@@ -81,7 +81,9 @@ function bindMemory(owner, names) {
                 value.constructor !== globalThis[type])
         )
             return null;
-        if (plain && !value.every((v) => typeof v === 'number')) return null;
+        if (plain)
+            for (let i = 0; i < value.length; i++)
+                if (!Object.hasOwn(value, i) || typeof value[i] !== 'number') return null;
         const buffer = plain ? value : value.buffer,
             offset = plain ? 0 : value.byteOffset,
             bytes = plain ? value.length * 8 : value.byteLength;
