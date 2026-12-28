@@ -1,0 +1,23 @@
+{
+    "name": "bloom-compiler",
+    "version": "0.1.0",
+    "private": true,
+    "main": "compiler.cjs",
+    "scripts": {
+        "build": "node build.cjs && cd lab && node build.cjs",
+        "pretest": "npm run build",
+        "verify:large": "npm run build && cd lab && node verify.cjs --large",
+        "test": "cd lab && node plain-compiler.cjs && node verify.cjs && node fallback.cjs && node smoke.cjs",
+        "check": "prettier --check . && eslint . && npm test",
+        "bench": "cd lab && node --expose-gc bench.cjs"
+    },
+    "dependencies": {
+        "acorn": "8.19.0"
+    },
+    "devDependencies": {
+        "@eslint/js": "10.0.1",
+        "eslint": "10.13.0",
+        "globals": "17.15.0",
+        "prettier": "3.10.3"
+    }
+}

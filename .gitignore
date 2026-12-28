@@ -1,3 +1,5 @@
 node_modules/
 dist/
 *.log
+lab/*ACD.html
+lab/*.json
