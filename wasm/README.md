@@ -72,7 +72,7 @@ const world = create();
 
 - 브라우저는 같은 출처의 localStorage, 미지원 환경은 프로세스 메모리를 사용합니다. Node 재시작 후에도 쓰려면 `storage: require('./wasm/file-cache.cjs').fileCache(localDir)`로 기기별 로컬 폴더를 지정합니다. 기기 간에 디렉터리를 공유하지 마세요.
 - 같은 규모라도 리플레이나 입력 분포, 호스트 JS 구현이 다르면 `variant`를 구분하세요. `device`로 실행 환경을 추가 구분할 수 있습니다. `refresh: true`는 다시 측정하고 `ttl`은 유효 기간(ms, 기본 14일)입니다. 0은 읽기와 저장을 끕니다.
-- `windows: false`와 `indexFlow: false` 빌드 옵션으로 각각 3×3 탐색과 정수 전파를 끌 수 있습니다. 정수 배열을 선언한 경우에만 적용합니다. 주소식은 저장과 인덱싱에만 쓰이고 중간값까지 i32 계약을 지키는 경우를 대상으로 합니다.
+- `windows: false`와 `indexFlow: false` 빌드 옵션으로 각각 [직사각형 탐색 최적화](../docs/wasm-semantics.md)와 정수 전파를 끌 수 있습니다. 정수 배열을 선언한 경우에만 적용합니다. 주소식은 저장과 인덱싱에만 쓰이고 중간값까지 i32 계약을 지키는 경우를 대상으로 합니다.
 
 [예측식, 벤치마크와 한계](../docs/startup.md)
 

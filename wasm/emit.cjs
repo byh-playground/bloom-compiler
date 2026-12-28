@@ -36,7 +36,7 @@ class WasmBackend {
         if ((!fields.length && !ir.constants) || Object.values(schema).includes(undefined))
             throw Error('Unsupported WASM storage');
         const { bytes, tombstones, counters, lifetime, precision } = specialize(ir, schema, this.options);
-        const { fixed, gridType, reverse, zeroExit, links, linkReads, affine, indexOps, limits } = indexPlan(
+        const { fixed, gridType, reverse, zeroExit, links, linkReads, ranges, indexOps, limits } = indexPlan(
             ir,
             table,
             abi,
@@ -151,7 +151,7 @@ class WasmBackend {
             });
         if (infer)
             for (const { entry } of table.values()) require('./indices.cjs').guardedHeads(entry, indices, linkReads);
-        function member(n, write = false) {
+        function member(n, write = false, boundSlot) {
             const key = n.property.name,
                 root = text(n.object);
             if (n.computed) {
@@ -160,7 +160,8 @@ class WasmBackend {
 
                 if (a.t !== 'grid') fail(n);
                 const vec = 'self.grid[' + a.x + ' as usize]';
-                const item = vec + '.get(' + cast(index, 'i32') + ' as usize)';
+                const offset = index.t === 'f64' ? 'grid_index(' + index.x + ')' : cast(index, 'i32') + ' as usize';
+                const item = vec + '.get(' + offset + ')';
                 if (gridType === 'i32') {
                     const p = spec.entry.parents.get(n);
                     if (
@@ -184,7 +185,7 @@ class WasmBackend {
                 if (!Object.hasOwn(abi.state, key)) fail(n);
                 return obj('self.state_' + key, abi.state[key]);
             }
-            const slot = root === 'this' ? obj('unit_slot', 'slot') : expr(n.object);
+            const slot = boundSlot ?? (root === 'this' ? obj('unit_slot', 'slot') : expr(n.object));
             if (key === 'length' && ['stack', 'grid'].includes(slot.t))
                 return obj(
                     '(self.' + (slot.t === 'grid' ? 'grid' : 'stacks') + '[' + slot.x + ' as usize].len() as f64)',
@@ -192,7 +193,19 @@ class WasmBackend {
                 );
             if (slot.t !== 'slot') fail(n);
             const getter = table.get(id(true, key));
-            if (getter?.entry.node.kind === 'get') return obj('self.' + getter.key + '(' + slot.x + ')', getter.result);
+            if (getter?.entry.node.kind === 'get') {
+                if (write) fail(n);
+                if (!n.optional) return obj('self.' + getter.key + '(' + slot.x + ')', getter.result);
+                if (getter.result !== 'f64') fail(n);
+                return obj(
+                    '({let row=' +
+                        slot.x +
+                        ';if self.live.get(row as usize)==Some(&1){self.' +
+                        getter.key +
+                        '(row)}else{f64::NAN}})',
+                    'f64',
+                );
+            }
             if (ir.operations.get(n)?.field !== key || !Object.hasOwn(schema, key)) fail(n);
             const ref = obj('self.c.col_' + key + '[' + slot.x + ' as usize]', schema[key]);
             if (write) return ref;
@@ -217,7 +230,16 @@ class WasmBackend {
                 return obj('(*self.c.col_' + key + '.get(' + slot.x + ' as usize).unwrap_or(&f64::NAN))', 'f64');
             if (precision && !n.optional && ['u8', 'i32'].includes(schema[key])) return obj(cast(ref, 'i32'), 'i32');
             const value = cast(ref, 'f64');
-            return obj(n.optional ? '(if ' + cast(slot, 'bool') + '{' + value + '}else{f64::NAN})' : value, 'f64');
+            if (n.optional)
+                return obj(
+                    '({let row=' +
+                        slot.x +
+                        ';if self.live.get(row as usize)==Some(&1){self.c.col_' +
+                        key +
+                        '[row as usize] as f64}else{f64::NAN}})',
+                    'f64',
+                );
+            return obj(value, 'f64');
         }
         function call(n) {
             if (n.callee.type !== 'MemberExpression' || n.callee.computed) fail(n);
@@ -228,10 +250,12 @@ class WasmBackend {
             if (root === 'Math') {
                 if (args.length !== (['min', 'max'].includes(name) ? 2 : 1)) fail(n);
                 if (name === 'fround') return obj('(' + cast(args[0], 'f32') + ' as f64)', 'f64');
-                let a = cast(args[0], 'f64');
+                const a = cast(args[0], 'f64');
+                if (['min', 'max'].includes(name))
+                    return obj('js_' + name + '(' + a + ',' + cast(args[1], 'f64') + ')', 'f64');
                 if (['cos', 'sin'].includes(name)) return obj('(unsafe{' + name + '(' + a + ')})', 'f64');
-                if (!['sqrt', 'min', 'max', 'floor', 'ceil', 'abs'].includes(name)) fail(n);
-                return obj('(' + a + ').' + name + '(' + (args[1] ? cast(args[1], 'f64') : '') + ')', 'f64');
+                if (!['sqrt', 'floor', 'ceil', 'abs'].includes(name)) fail(n);
+                return obj('(' + a + ').' + name + '()', 'f64');
             }
             const receiver =
                 root === 'this' ? (spec.entry.entity ? obj('unit_slot', 'slot') : null) : expr(n.callee.object);
@@ -255,6 +279,16 @@ class WasmBackend {
             const list = args.map((a, i) => cast(a, target.signature[i]));
             if (receiver) list.unshift(receiver.x);
             return obj('self.' + target.key + '(' + list.join(',') + ')', target.result);
+        }
+        // Capture the JS reference before the RHS. Even a plain assignment
+        // can change the index before the store (e.g. pool.at(i).x = i++).
+        function target(node) {
+            if (node.type !== 'MemberExpression') return { dst: expr(node), prefix: '' };
+            if (node.object.type === 'CallExpression' && ir.operations.get(node.object)?.op === 'lookup') {
+                const row = expr(node.object);
+                return { dst: member(node, true, obj('saved_row', 'slot')), prefix: 'let saved_row=' + row.x + ';' };
+            }
+            return { dst: member(node, true), prefix: '' };
         }
         function expr(n) {
             if (prefetched.has(n)) return prefetched.get(n);
@@ -311,9 +345,12 @@ class WasmBackend {
                     ) {
                         return obj('(' + a.x + ').wrapping_' + (op === '+' ? 'add' : 'sub') + '(' + b.x + ')', 'i32');
                     }
+                    if (op === '&' || op === '|') {
+                        const int = (v) => (v.t === 'f64' ? 'to_int32(' + v.x + ')' : cast(v, 'i32'));
+                        return obj('(' + int(a) + op + int(b) + ')', 'i32');
+                    }
                     const t =
                         indexOps.has(n) ||
-                        ['&', '|'].includes(op) ||
                         (precision && a.t === 'i32' && b.t === 'i32' && ['<', '>', '<=', '>='].includes(op))
                             ? 'i32'
                             : ['==', '!='].includes(op)
@@ -332,10 +369,12 @@ class WasmBackend {
                 }
                 case 'UpdateExpression': {
                     if (n.prefix || n.argument.computed) fail(n);
-                    const dst = n.argument.type === 'MemberExpression' ? member(n.argument, true) : expr(n.argument);
+                    const { dst, prefix } = target(n.argument);
                     possible.delete(dst);
                     return obj(
-                        '({let prev=' +
+                        '({' +
+                            prefix +
+                            'let prev=' +
                             dst.x +
                             ';' +
                             dst.x +
@@ -369,17 +408,15 @@ class WasmBackend {
                                 '()',
                             );
                         return obj(
-                            '{self.live[' +
+                            '{let row=' +
                                 slot +
-                                ']=1;' +
+                                ';self.live[row]=1;' +
                                 fields
                                     .map(
                                         (f) =>
                                             'self.c.col_' +
                                             f.name +
-                                            '[' +
-                                            slot +
-                                            ']=' +
+                                            '[row]=' +
                                             cast(expr(f.initial), schema[f.name]) +
                                             ';',
                                     )
@@ -409,16 +446,24 @@ class WasmBackend {
                             rhs.t,
                         );
                     }
-                    const dst = n.left.type === 'MemberExpression' ? member(n.left, true) : expr(n.left);
+                    const { dst, prefix } = target(n.left);
                     let r = expr(n.right);
                     if (n.operator !== '=') {
-                        const a = expr(n.left),
+                        const a = dst,
                             t = indexOps.has(n) ? 'i32' : 'f64';
                         r = obj('(' + cast(a, t) + n.operator[0] + cast(r, t) + ')', t);
                     }
                     if (r.t !== 'i32' || n.operator !== '=') possible.delete(dst);
                     return obj(
-                        '({let value=' + r.x + ';' + dst.x + '=' + cast(obj('value', r.t), dst.t) + ';value})',
+                        '({' +
+                            prefix +
+                            'let value=' +
+                            r.x +
+                            ';' +
+                            dst.x +
+                            '=' +
+                            cast(obj('value', r.t), dst.t) +
+                            ';value})',
                         r.t,
                     );
                 }
@@ -458,7 +503,7 @@ class WasmBackend {
                                 reverse.has(d) ||
                                 (zeroExit.has(d.init?.expression) && val.t === 'i32') ||
                                 indices.has(d) ||
-                                affine.has(d) ||
+                                ranges.has(d) ||
                                 links.has(d) ||
                                 counters.has(d)
                                     ? 'i32'
@@ -510,7 +555,7 @@ class WasmBackend {
                             upd +
                             ';}}';
                         label = old;
-                        const plan = enableWindows && windowPlan(n, ir, affine, links, locals);
+                        const plan = enableWindows && windowPlan(n, ir, ranges, links, locals);
                         if (plan) {
                             windows++;
                             prefetched.set(plan.head, obj('head', 'i32'));
@@ -526,6 +571,7 @@ class WasmBackend {
                     return 'break ' + label + '_loop;';
                 case 'ReturnStatement': {
                     const value = n.argument && expr(n.argument);
+                    if ((value?.t === 'bool') !== (spec.result === 'bool')) fail(n);
                     if (value?.t !== 'i32') integralReturn = false;
                     return 'return ' + (value ? cast(value, spec.result) : '') + ';';
                 }
@@ -653,7 +699,7 @@ class WasmBackend {
                 links: links.size,
                 windows,
                 indexFlow: narrow.size,
-                affine: affine.size,
+                affine: ranges.size,
                 reverse: reverse.size,
             },
             abi,

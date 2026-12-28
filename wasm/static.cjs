@@ -19,12 +19,13 @@ class StaticIR {
             if (n.type === 'PropertyDefinition' && Number.isFinite(n.value?.value))
                 this.constants.set(n.key.name, n.value.value);
             if (n.type === 'MethodDefinition' && kernels.includes(n.key.name))
-                this.methods.set(n, { name: n.key.name, node: n, entity: false });
+                this.methods.set(n, { name: n.key.name, node: n, entity: false, parents: new WeakMap() });
         }
         if (kernels.some((k) => ![...this.methods.values()].some((e) => e.name === k)))
             throw Error('Unknown numeric kernel');
-        for (const { node } of this.methods.values())
+        for (const { node, parents } of this.methods.values())
             walk(node.value, (n, p) => {
+                parents.set(n, p);
                 if (
                     n.type === 'MemberExpression' &&
                     n.object.type === 'ThisExpression' &&
@@ -74,23 +75,56 @@ function batchFactory(manifest) {
         const ptrs = Array.from({ length: count + 1 + resident }, () => m.add_array(w, capacity));
         const views = ptrs.map((p) => new Float64Array(m.memory.buffer, p, capacity));
         const api = { buffers: views.slice(count + 1) };
-        const ids = new Map(api.buffers.map((view, i) => [view, count + 1 + i]));
+        // Only full resident views can bypass copying. Equal byte ranges
+        // may be represented by different subarray objects.
+        const ids = new Map(api.buffers.map((view, i) => [view.byteOffset, count + 1 + i]));
+        const residentId = (v) =>
+            v instanceof Float64Array && v.buffer === m.memory.buffer && v.length === capacity
+                ? ids.get(v.byteOffset)
+                : undefined;
         for (const s of manifest.abi.exports) {
             api[s.name] = (out, ...inputs) => {
                 if (!(out instanceof Float64Array) || out.length > capacity || inputs.length > s.signature.length)
                     throw RangeError('Invalid output or arity');
                 const slots = [];
+                const fn = m['batch_' + s.key],
+                    dest = residentId(out) ?? s.signature.length;
+                let forwardAlias = false;
                 for (let i = 0; i < s.signature.length; i++) {
                     const a = inputs[i] === undefined ? manifest.abi.defaults[s.name][i] : inputs[i];
-                    slots.push(ids.get(a) ?? i);
-                    if (ids.has(a) && a.length === out.length) continue;
-                    if (typeof a === 'number') views[i].fill(a, 0, out.length);
-                    else if (a instanceof Float64Array && a.length === out.length) views[i].set(a);
-                    else throw TypeError('Invalid batch input');
+                    if (typeof a !== 'number' && (!(a instanceof Float64Array) || a.length !== out.length))
+                        throw TypeError('Invalid batch input');
+                    inputs[i] = a;
+                    if (
+                        typeof a !== 'number' &&
+                        a.buffer === out.buffer &&
+                        out.byteOffset > a.byteOffset &&
+                        out.byteOffset < a.byteOffset + a.byteLength
+                    )
+                        forwardAlias = true;
+                    slots.push(residentId(a) ?? i);
                 }
-                m['batch_' + s.key](w, out.length, ids.get(out) ?? s.signature.length, ...slots);
-                if (ids.has(out)) return out;
-                out.set(views[s.signature.length].subarray(0, out.length));
+                // A write can affect a later input row. Keep the exact JS
+                // iteration order; never snapshot a shifted alias up front.
+                if (forwardAlias) {
+                    const scratch = s.signature.map((_, i) => i);
+                    for (let row = 0; row < out.length; row++) {
+                        for (let i = 0; i < inputs.length; i++)
+                            views[i][0] = typeof inputs[i] === 'number' ? inputs[i] : inputs[i][row];
+                        fn(w, 1, s.signature.length, ...scratch);
+                        out[row] = views[s.signature.length][0];
+                    }
+                    return out;
+                }
+                for (let i = 0; i < inputs.length; i++) {
+                    const a = inputs[i];
+                    if (slots[i] !== i) continue;
+                    if (typeof a === 'number') views[i].fill(a, 0, out.length);
+                    else views[i].set(a);
+                }
+                fn(w, out.length, dest, ...slots);
+                if (dest !== s.signature.length) return out;
+                out.set(views[dest].subarray(0, out.length));
                 return out;
             };
         }

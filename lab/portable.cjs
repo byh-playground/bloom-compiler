@@ -94,6 +94,7 @@ async function test(dir) {
             assert.deepEqual(candidate.out.subarray(0, size * 6), out.subarray(0, size * 6));
         }
     }
+    await require('./wasm-semantics.cjs')(path.join(dir, 'semantics'));
     console.log('Independent pool, batch API, renamed classes and alternate modes matched');
 }
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'portable-'));
