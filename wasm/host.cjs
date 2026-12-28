@@ -18,7 +18,9 @@ function factory(Owner, manifest) {
             abi.arrays.some(
                 (k) =>
                     (!Array.isArray(initial[k]) && !ArrayBuffer.isView(initial[k])) ||
-                    !initial[k].every((v) => typeof v === 'number'),
+                    !initial[k].every(
+                        (v) => typeof v === 'number' && (manifest.passes.gridType !== 'i32' || Object.is(v | 0, v)),
+                    ),
             ) ||
             abi.stacks.some(
                 (k) =>
@@ -31,6 +33,7 @@ function factory(Owner, manifest) {
         if (new Set(abi.arrays.map((k) => initial[k])).size !== abi.arrays.length) return initial;
         const m = new WebAssembly.Instance(module, { env: Math }).exports;
         const width = Math.max(0, ...abi.exports.map((s) => s.output || 0));
+        if (width * cap > 2147483647) return initial;
         const w = m.init(cap, width, abi.stacks.length);
         const ptrs = abi.arrays.map((k) => m.add_array(w, initial[k].length));
         const memory = m.memory.buffer;
@@ -38,6 +41,7 @@ function factory(Owner, manifest) {
         let index = 0;
         for (const [k, t] of Object.entries(schema)) {
             const col = (world.columns[k] = new types[t](memory, m.ptr(w, index++), cap));
+            if (t === 'f64' && manifest.passes.tombstones.includes(k)) col.fill(NaN);
             for (let i = 0; i < cap; i++)
                 if (slots[i]) {
                     const value = slots[i][k];
@@ -49,7 +53,7 @@ function factory(Owner, manifest) {
         for (let i = 0; i < cap; i++) world.live[i] = Number(Boolean(slots[i]));
         world.out = new Float32Array(memory, m.ptr(w, index), cap * width);
         abi.arrays.forEach((k, i) => {
-            world[k] = new Float64Array(memory, ptrs[i], initial[k].length);
+            world[k] = new types[manifest.passes.gridType](memory, ptrs[i], initial[k].length);
             world[k].set(initial[k]);
         });
         abi.stacks.forEach((k, i) => {

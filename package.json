@@ -1,6 +1,6 @@
 {
     "name": "bloom-compiler",
-    "version": "0.5.0",
+    "version": "0.6.0",
     "private": true,
     "main": "compiler.cjs",
     "scripts": {
@@ -8,12 +8,14 @@
         "build:both": "node build.cjs --both",
         "verify:both": "node lab/backends.cjs --large",
         "bench:both": "node --expose-gc lab/backends.cjs --bench",
+        "verify:passes": "node lab/passes.cjs --large",
+        "bench:passes": "node lab/passes.cjs --bench",
         "verify:portable": "node lab/portable.cjs && node lab/orbit.cjs --large && node lab/wasm-test.cjs --large && npm run verify:both",
         "bench:orbit": "node lab/orbit.cjs --bench",
         "bench:pinmori": "node --experimental-vm-modules lab/pinmori.cjs",
         "pretest": "npm run build",
         "verify:large": "npm run build && cd lab && node verify.cjs --large",
-        "test": "cd lab && node ir.cjs && node numeric.cjs && node contracts.cjs && node plain-compiler.cjs && node verify.cjs && node fallback.cjs && node smoke.cjs",
+        "test": "cd lab && node ir.cjs && node selection.cjs && node numeric.cjs && node contracts.cjs && node plain-compiler.cjs && node verify.cjs && node fallback.cjs && node smoke.cjs",
         "check": "prettier --check . && eslint . && npm test",
         "paired": "cd lab && node --expose-gc paired.cjs",
         "memory": "cd lab && node memory.cjs",

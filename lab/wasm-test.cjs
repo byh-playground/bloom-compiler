@@ -14,8 +14,9 @@ async function verify(src, dir, n, ticks) {
         w = createBattle(module, n);
     assert.equal(manifest.methods.length, 15);
     assert(w.columns);
+    assert(!createBattle(module, 10, 0, [0, 0.5, 0], 0).columns);
     const out = new Float32Array(ref.cap * 6);
-    const fields = Object.keys(manifest.schema).filter((k) => k !== 'next');
+    const fields = Object.keys(manifest.schema);
     for (let t = 0; t < ticks; t++) {
         for (const b of [ref, w]) {
             input(b, t);
@@ -38,7 +39,7 @@ async function verify(src, dir, n, ticks) {
             for (const f of fields)
                 if (!Object.is(u[f], w.columns[f][i])) assert.fail([f, t, i, u[f], w.columns[f][i]].join('/'));
         }
-        for (const f of manifest.abi.arrays) assert.deepEqual(w[f], Float64Array.from(ref[f]));
+        for (const f of manifest.abi.arrays) assert.deepEqual(Array.from(w[f]), Array.from(ref[f]));
     }
     console.log('OK', 2 * n, ticks, w.ally, w.enemy, w.kills);
     return Buffer.from(bytes(w.out, w.pack() * 6));

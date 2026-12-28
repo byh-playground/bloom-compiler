@@ -18,7 +18,7 @@ function resultType(n) {
 // external buffers and methods retained in the host.
 function analyze(
     ir,
-    { constructorDefaults = [], arrays = [], stacks = [], host = [], outputs = {}, integers = [] } = {},
+    { entryPoints, constructorDefaults = [], arrays = [], stacks = [], host = [], outputs = {}, integers = [] } = {},
 ) {
     const entries = [...ir.methods.values()].filter((m) => m.node.kind !== 'constructor');
     const selected = entries.filter((m) => m.entity || !host.includes(m.name));
@@ -130,13 +130,19 @@ function analyze(
         });
     }
     const exports = [...table.values()]
-        .filter((s) => !s.entry.entity && !s.signature.some((t) => ['grid', 'slot'].includes(t)))
+        .filter(
+            (s) =>
+                (!entryPoints || entryPoints.includes(s.entry.name)) &&
+                !s.entry.entity &&
+                !s.signature.some((t) => ['grid', 'slot'].includes(t)),
+        )
         .map((s) => {
             defaults[s.entry.name] = s.entry.node.value.params.map(
                 (p) => p.right?.value ?? ir.constants?.get(p.right?.property?.name) ?? null,
             );
             return { name: s.entry.name, key: s.key, signature: s.signature, result: s.result, output: s.output };
         });
+    if (entryPoints?.some((k) => !exports.some((s) => s.name === k))) throw Error('Unsupported entry point');
     for (const name of host) {
         const m = entries.find((e) => !e.entity && e.name === name);
         walk(m.node.value.body, (v) => {

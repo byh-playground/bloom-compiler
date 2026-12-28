@@ -1,7 +1,7 @@
 const fs = require('node:fs'),
     path = require('node:path'),
     { execFileSync } = require('node:child_process');
-const { StaticIR, batchFactory } = require('./static.cjs');
+const { StaticIR, batchFactory, javascriptBatches } = require('./static.cjs');
 const { factory } = require('./host.cjs');
 const { ProgramIR } = require('../ir.cjs');
 const { WasmBackend } = require('./emit.cjs');
@@ -50,7 +50,8 @@ function build(input, dir, options = {}, name = 'game') {
     fs.writeFileSync(
         adapter,
         ir.constants
-            ? 'export const create' +
+            ? javascriptBatches(manifest) +
+                  '\nexport const create' +
                   manifest.owner +
                   '=(' +
                   batchFactory.toString() +
