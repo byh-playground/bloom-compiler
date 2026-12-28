@@ -75,7 +75,7 @@ function renderWindow(plan, inner, slow) {
     const values = rows.flatMap((r) => cols.map((c) => 'cells[c' + delta(r, 'w') + delta(c, '') + ']'));
     const before = Math.max(0, -rows[0]) + '*w+' + Math.max(0, -cols[0]);
     const after = Math.max(0, rows.at(-1)) + '*w+' + Math.max(0, cols.at(-1));
-    // The bitwise AND has a negative sign precisely when every head is empty.
+    // Load each head once. Skip the traversal when every head is empty.
     // Borders retain the checked lookup semantics, including negative indices.
     return (
         '{let cells=&self.grid[' +
@@ -89,13 +89,11 @@ function renderWindow(plan, inner, slow) {
         before +
         ' && c+' +
         after +
-        '<cells.len(){if (' +
-        values.join('&') +
-        ')>=0 {for head in [' +
+        '<cells.len(){let heads=[' +
         values.join(',') +
-        ']{' +
+        '];if !heads.iter().all(|&v|v<0){for head in heads{' +
         inner +
-        '}}}else{' +
+        '}}}else{std::hint::cold_path();' +
         slow +
         '}}'
     );

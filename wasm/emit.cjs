@@ -8,7 +8,7 @@ const { walk } = require('../ast.cjs');
 const { specialize, indexPlan } = require('./specialize.cjs');
 const { windowPlan, renderWindow } = require('./window.cjs');
 const { compatible, JoinStorage, plan, array, span, owned, typed, helpers, diagnostic } = require('./arrays.cjs');
-const { checkedLocal, cursor, changedInBlock, versionLoop } = require('./address.cjs');
+const { byteDispatch, checkedLocal, cursor, changedInBlock, versionLoop } = require('./address.cjs');
 const { analyze } = require('./abi.cjs');
 const obj = (x, t = 'i32') => ({ x, t });
 
@@ -215,7 +215,12 @@ class WasmBackend {
                     )
                         return obj('(*' + item + '.unwrap_or(&0))');
                     if (linkReads.has(n)) return obj('(*' + item + '.unwrap_or(&-1))', 'i32');
-                    return { x: '(' + item + '.map_or(f64::NAN,|v| *v as f64))', t: 'f64', checked: item };
+                    return {
+                        x: '(' + item + '.map_or(f64::NAN,|v| *v as f64))',
+                        t: 'f64',
+                        checked: item,
+                        present: n.object.type === 'Identifier' ? index.present : undefined,
+                    };
                 }
                 return obj('(*' + item + '.unwrap_or(&f64::NAN))', 'f64');
             }
@@ -270,12 +275,16 @@ class WasmBackend {
                         ['===', '!==', '>'].includes(p.operator) &&
                         p.right.value > 0)
                 ) {
-                    return obj('(*self.c.col_' + key + '.get(' + slot.x + ' as usize).unwrap_or(&0) as i32)', 'i32');
+                    return {
+                        ...obj('(*self.c.col_' + key + '.get(' + slot.x + ' as usize).unwrap_or(&0) as i32)', 'i32'),
+                        byte: true,
+                    };
                 }
             }
             if (n.optional && schema[key] === 'f64' && tombstones.includes(key))
                 return obj('(*self.c.col_' + key + '.get(' + slot.x + ' as usize).unwrap_or(&f64::NAN))', 'f64');
-            if (precision && !n.optional && ['u8', 'i32'].includes(schema[key])) return obj(cast(ref, 'i32'), 'i32');
+            if (precision && !n.optional && ['u8', 'i32'].includes(schema[key]))
+                return { ...obj(cast(ref, 'i32'), 'i32'), byte: ref.t === 'u8' };
             const value = cast(ref, 'f64');
             if (n.optional)
                 return obj(
@@ -405,8 +414,12 @@ class WasmBackend {
                         ['==', '!='].includes(op) &&
                         (n.right.type === 'Literal' ||
                             (n.right.operator === '-' && n.right.argument?.type === 'Literal'))
-                    )
-                        return obj('(' + a.checked + op + 'Some(&' + b.x + '))', 'bool');
+                    ) {
+                        // When several offsets share one optional source, expose
+                        // its validity to LLVM once. Missing != literal stays true.
+                        const valid = op === '==' && a.present ? a.present + '&&' : '';
+                        return obj('(' + valid + a.checked + op + 'Some(&' + b.x + '))', 'bool');
+                    }
                     if (array(a.t) && array(b.t) && a.t !== b.t && ['==', '!='].includes(op))
                         return obj('({let _=' + a.x + ';let _=' + b.x + ';' + (op === '!=') + '})', 'bool');
                     if (span(a.t) && a.t === b.t && ['==', '!='].includes(op))
@@ -471,6 +484,8 @@ class WasmBackend {
                     return obj('(' + cast(a, t) + ' ' + op + ' ' + cast(b, t) + ')', /[<>=]/.test(op) ? 'bool' : t);
                 }
                 case 'ConditionalExpression': {
+                    const dispatch = precision && !spec.entry.entity && byteDispatch(n, locals, abi.dense);
+                    if (dispatch) return obj(dispatch, 'grid');
                     let a = expr(n.consequent),
                         b = expr(n.alternate),
                         t = wide(a, b);
@@ -762,6 +777,7 @@ class WasmBackend {
                                       ? 'f64'
                                       : val.t;
                             locals.set(key, obj(ident(key), t));
+                            if (stable && val.byte) locals.get(key).byte = true;
                             if (abi.missing && t === 'f64') {
                                 const flag = 'missing_' + d.start;
                                 const pair = pairFor(d.init, val);
@@ -796,6 +812,19 @@ class WasmBackend {
                         let init = stmt(n.init),
                             cond = cast(expr(n.test), 'bool'),
                             upd = expr(n.update).x;
+                        // wasm32 Vec<i32/f64> lengths fit i32. Keep the narrowing
+                        // local to a proven nonnegative induction comparison.
+                        if (
+                            precision &&
+                            indices.has(n.init.declarations[0]) &&
+                            n.test.right.type === 'MemberExpression' &&
+                            !n.test.right.computed &&
+                            n.test.right.property.name === 'length'
+                        ) {
+                            const a = expr(n.test.right.object);
+                            if (a.t === 'grid')
+                                cond = '(' + expr(n.test.left).x + ' as usize)<self.grid[' + a.x + ' as usize].len()';
+                        }
                         let old = label;
                         label = "'body" + loopId++;
                         const body = stmt(n.body);

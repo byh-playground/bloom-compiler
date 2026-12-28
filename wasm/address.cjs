@@ -75,7 +75,8 @@ function checkedLocal(d, val, locals, expr, name) {
         base: base ? raw : null,
         missing: base ? raw + '.is_none()' : undefined,
         raw,
-        offset: raw + '.map_or(usize::MAX,|x|x as usize)',
+        offset: raw + '.unwrap_or(-1) as usize',
+        present: (base ? raw : locals.get(n.left.name).base) + '.is_some()',
     });
     return 'let ' + raw + '=' + code + ';let ' + name + '=' + raw + '.map_or(f64::NAN,|x|x as f64);';
 }
@@ -134,4 +135,39 @@ function versionLoop(n, ir, refs, abi, body) {
         '}}'
     );
 }
-module.exports = { checkedLocal, cursor, changedInBlock, versionLoop };
+// Compile a chain of pure byte equality tests to a constant bank lookup.
+// Only direct fields in the same resolved grid bank are interchangeable.
+function byteDispatch(node, locals, dense) {
+    const key = node.test.left;
+    if (key?.type !== 'Identifier' || !locals.get(key.name)?.byte || !dense.length || dense.length > 256) return;
+    const bank = (n) =>
+        n.type === 'MemberExpression' && !n.computed && !n.optional && n.object.type === 'ThisExpression'
+            ? dense.indexOf(n.property.name)
+            : -1;
+    const cases = new Map();
+    let n = node;
+    while (n.type === 'ConditionalExpression') {
+        const { left, right, operator } = n.test;
+        const id = bank(n.consequent);
+        if (
+            id < 0 ||
+            operator !== '===' ||
+            left.type !== 'Identifier' ||
+            left.name !== key.name ||
+            right.type !== 'Literal' ||
+            !Number.isInteger(right.value) ||
+            right.value < 0 ||
+            right.value > 255
+        )
+            return;
+        if (!cases.has(right.value)) cases.set(right.value, id);
+        n = n.alternate;
+    }
+    const other = bank(n);
+    if (other < 0 || cases.size < 2) return;
+    const init = Array.from(cases, ([k, v]) => 'a[' + k + ']=' + v + ';').join('');
+    return (
+        '(const {let mut a=[' + other + 'u8;256];' + init + 'a}[' + locals.get(key.name).x + ' as u8 as usize] as i32)'
+    );
+}
+module.exports = { byteDispatch, checkedLocal, cursor, changedInBlock, versionLoop };

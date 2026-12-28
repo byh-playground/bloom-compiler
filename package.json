@@ -1,6 +1,6 @@
 {
     "name": "bloom-compiler",
-    "version": "0.13.0",
+    "version": "0.14.0",
     "private": true,
     "main": "compiler.cjs",
     "scripts": {
@@ -13,6 +13,8 @@
         "bench:startup": "node --expose-gc lab/startup.cjs --large",
         "bench:opt-in": "node --expose-gc lab/opt-in-compare.cjs",
         "bench:typed": "node --expose-gc lab/typed-bench.cjs",
+        "bench:methods": "node --expose-gc lab/typed-bench.cjs --methods",
+        "verify:methods": "node lab/typed-bench.cjs --methods --check",
         "verify:typed": "node lab/typed-bench.cjs --check",
         "verify:portable": "node lab/portable.cjs && node lab/orbit.cjs --large && node lab/wasm-test.cjs --large && npm run verify:both",
         "bench:orbit": "node lab/orbit.cjs --bench",
