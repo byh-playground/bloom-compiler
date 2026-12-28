@@ -1,0 +1,1928 @@
+<!doctype html><html lang=ko><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover"><title>슬라임 군단 · v0.2 ABC</title>
+<style>
+*{box-sizing:border-box;touch-action:none;user-select:none;-webkit-user-select:none}body{margin:0;color:#f6f8dd;font: bold 14px system-ui,sans-serif;background:#112b29;overflow:hidden}canvas,#ui{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated}#ui{pointer-events:none}button,select,.panel{font:inherit;color:inherit;background:#122b29f5;border:1px solid #71938588;border-radius:12px;padding:11px 16px;box-shadow:0 3px #081d21bb}button,select{cursor:pointer;pointer-events:auto}button:hover,button.on{filter:brightness(1.18);border-color:#e1ff9e}button:active,.held{transform:translateY(2px);filter:brightness(1.3)}button:disabled{opacity:.45;cursor:default}b{color:#bafe89}small{display:block;font-size:11px;color:#bfcebc;font-weight:600}strong{font-size:18px}header,footer,.row,.mid{display:flex;align-items:center;gap:8px}header,footer{position:absolute;left:2%;right:2%;justify-content:space-between}header{top:16px}footer{bottom:max(20px,env(safe-area-inset-bottom))}.mid{position:absolute;left:50%;transform:translateX(-50%);white-space:nowrap}.brand{letter-spacing:-1px;font-size:19px;text-shadow:0 2px 3px #092c2a}.brand small{letter-spacing:4px;color:#bcff87;font-size:10px}#stats{gap:20px;padding:9px 18px;text-align:center;font-variant-numeric:tabular-nums}#stats i{color:#ff9281;font-style:normal}#stats span{color:#ffe391}#stats div{min-width:52px}.go{color:#143c29;background:#bcf87c;border-color:#ddffa9;box-shadow:0 4px #537f39;font-size:18px;padding:14px 36px}#perf{position:absolute;top:84px;right:2%;background:#0b252cc4;border-radius:8px;padding:5px 9px;font:12px monospace;text-shadow:1px 2px #102829;text-align:right;line-height:1.6}#hint{position:absolute;bottom:102px;left:50%;transform:translateX(-50%);text-align:center;text-shadow:0 2px 3px #031d20;white-space:nowrap}#actions button{min-width:125px;padding:10px 18px;font-size:17px}#actions small{margin-top:4px}#split{color:#baff82}#merge{color:#9cedfa}#view button{padding:10px 14px}#modal{position:fixed;inset:0;background:#06191ccc;display:grid;place-items:center;pointer-events:auto;backdrop-filter:blur(5px)}article{width:min(94vw,540px);max-height:95dvh;overflow:auto;touch-action:pan-y;padding:24px!important}article *{touch-action:pan-y}h2{margin:0 0 8px}p{color:#c8dfcf;line-height:1.65;font-weight:500}.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0}.grid button{text-align:left;background:#22433f}.grid small{margin:5px 0}.grid em{color:#ffe191;font-style:normal}article .go{width:100%}[hidden]{display:none!important}#joy{position:absolute;width:88px;height:88px;border-radius:50%;background:#ffffff15;border:2px solid #fff6;display:grid;place-items:center}#joy div{background:#fff8;width:34px;height:34px;border-radius:50%}
+@media(max-width:850px){.brand,#move{display:none}header,footer{top:8px;left:8px;right:8px}footer{top:auto;bottom:14px}#stats{position:static;transform:none;gap:8px;padding:6px 8px}#stats div{min-width:38px}strong{font-size:15px}button,select{padding:9px}.row{gap:4px}#perf{top:68px;font-size:10px}#actions{left:auto;right:0;transform:none}#actions button{min-width:84px;font-size:15px;padding:8px}#view{position:fixed;right:10px;top:112px}#hint{font-size:12px;bottom:88px}#start{position:static;transform:none;padding:12px 24px}#lab{font-size:12px}#pick{gap:5px}#stats small{font-size:10px}}
+@media(max-width:520px){#hint{bottom:118px}#pick{position:absolute;bottom:56px;left:50%;transform:translateX(-50%);white-space:nowrap}#start{margin:auto;width:95%}#stats{gap:4px}header button{font-size:12px;padding:9px}#hint{bottom:128px}#view{flex-direction:column}#actions{bottom:5px}}
+#compare{color:#cbff92}
+#choice{display:grid;gap:6px}#choice button{text-align:left}
+#resultPanel{min-height:94px}#resultPanel table{margin:15px 0;width:100%;font-variant-numeric:tabular-nums;text-align:right;font-size:13px}#resultPanel td{padding:5px 1px;border-top:1px solid #ffffff28}#resultPanel small{line-height:1.5}
+@media(max-width:1120px){#pick{position:fixed;bottom:90px;left:50%;transform:translateX(-50%);white-space:nowrap}#hint{bottom:150px}#pick button,#pick select{font-size:12px;padding:9px 8px}}
+@media(max-width:520px){#pick{bottom:72px}#hint{bottom:127px}}
+</style>
+<canvas id=land></canvas><canvas id=units></canvas><canvas id=fx></canvas>
+<div id=ui><header><div class=brand><small>BLOOM</small>슬라임 군단</div>
+<div class="mid panel" id=stats><div><small>아군</small><strong><b id=ac></b></strong></div><div><small>본체 질량</small><strong id=hp></strong></div><div><small>적군</small><strong><i id=ec></i></strong></div><div><small>연구점</small><strong><span id=rp></span></strong></div></div>
+<div class=row><button id=help>조작법</button><button id=pause>Ⅱ</button></div></header>
+<div id=perf></div><div id=hint></div><div id=joy hidden><div></div></div>
+<footer><div class=row id=pick><select id=mode aria-label="전장 선택"><option value="0">01 · 풀잎 초원</option><option value="500">1천 대전</option><option value="5000">1만 대전</option><option value="50000" selected>10만 대전</option></select><button id=lab>연구소</button><button id=compare>C · 성능 비교</button></div>
+<div id=move class=panel hidden>W A S D　이동</div>
+<button class="mid go" id=start>▶　전투 시작</button>
+<div id=actions class=mid hidden><button id=split>↗↙　분열<small>좌클릭 · 꾹 연속</small></button><button id=merge>↘↖　합체<small>우클릭 · 꾹 흡수</small></button></div>
+<div id=view class=row><button id=minus>−</button><button id=zoom>전체</button><button id=plus>＋</button></div></footer>
+<div id=modal hidden><article class=panel id=box></article></div></div>
+<script id=sourceA type=text/plain>
+class Battle {
+  constructor(n, stage, tech, kind) {
+    this.n = n;
+    this.tech = tech;
+    this.kind = kind;
+    this.stage = stage;
+    this.tick = 0;
+    this.kills = 0;
+    this.mx = this.my = 0;
+    this.split = this.merge = false;
+    this.absorb = false;
+    this.free = [];
+    this.count = 0;
+    this.ally = this.enemy = 0;
+    this.limit = 0;
+    const m = n || [42, 112, 260, 600, 1400, 3500, 9000, 23000, 50000][stage],
+      cols = Math.ceil(Math.sqrt(m * 0.68)),
+      rows = Math.ceil(m / cols);
+    this.w = Math.max(580, cols * 24 + 300);
+    this.h = Math.max(344, rows * 11 + 120);
+    this.gw = Math.ceil(this.w / 16) + 4;
+    this.gh = Math.ceil(this.h / 16) + 4;
+    for (let k of ["a", "e", "food"])
+      this[k] = new Int32Array(this.gw * this.gh);
+    this.cap = 2 * m + Math.ceil((n ? n * 10 : 0) / 10) + m * 2 + 2000;
+    for (let k of ["x", "y", "mass", "ox", "oy", "dx", "dy"])
+      this[k] = new Float32Array(this.cap);
+    for (let k of ["type", "cd", "flash", "lock", "seen"])
+      this[k] = new Uint8Array(this.cap);
+    for (let k of ["next", "target", "cell", "pair"])
+      this[k] = new Int32Array(this.cap);
+    this.pair.fill(-1);
+    this.spawn(1, this.w / 2 - (n ? 112 : 76), this.h / 2, 320 + tech[0] * 90);
+    let seed = 1234;
+    const rand = () =>
+      (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+    for (let side = 0; side < 2; side++) {
+      const total = side ? m : n - 1;
+      for (let j = 0; j < total; j++) {
+        let row = Math.floor(j / cols),
+          col = j % cols,
+          oy = (row - (rows - 1) / 2) * 10 + (rand() - 0.5) * 4,
+          off = col * 11 + Math.sin(row * 0.22) * 7 + rand() * 4;
+        let x = this.w / 2 + (side ? 1 : -1) * (side ? 64 + off : 64 + off),
+          y = this.h / 2 + oy;
+        let id = this.spawn(
+          side ? 3 : 2,
+          x,
+          y,
+          side ? (n ? 9 : 4 + stage * 0.48) : 10,
+        );
+        this.ox[id] = x - this.x[0];
+        this.oy[id] = y - this.y[0];
+        this.cd[id] = j % 9;
+      }
+    }
+    this.build();
+    this.guard = new Int32Array(this.a.length);
+    this.front = new Int32Array(this.a.length);
+    this.queue = new Int32Array(this.a.length);
+    this.field();
+  }
+  field() {
+    this.mapTargets(this.e, this.front);
+    if (this.n) this.mapTargets(this.a, this.guard);
+  }
+  mapTargets(grid, f) {
+    let q = this.queue,
+      w = this.gw,
+      k = 0;
+    f.fill(-1);
+    for (let c = 0; c < f.length; c++)
+      if (grid[c] >= 0) {
+        q[k++] = c;
+        f[c] = grid[c];
+      }
+    for (let h = 0; h < k; h++) {
+      let c = q[h];
+      for (let j = 0; j < 4; j++) {
+        let a = c + (j === 0 ? w : j === 1 ? -w : j === 2 ? 1 : -1);
+        if (f[a] === -1 && (j < 2 || Math.floor(a / w) === Math.floor(c / w))) {
+          q[k++] = a;
+          f[a] = f[c];
+        }
+      }
+    }
+  }
+  spawn(t, x, y, m) {
+    let i = this.free.length ? this.free.pop() : this.count++;
+    this.x[i] = x;
+    this.y[i] = y;
+    this.mass[i] = m;
+    this.type[i] = t;
+    this.target[i] = -1;
+    this.pair[i] = -1;
+    this.cd[i] = this.flash[i] = this.dx[i] = this.dy[i] = 0;
+    if (t === 3) this.enemy++;
+    else if (t <= 2) this.ally++;
+    return i;
+  }
+  erase(i) {
+    if (this.type[i] === 2) this.ally--;
+    this.type[i] = 0;
+    this.mass[i] = 0;
+    this.free.push(i);
+    this.pair[i] = -1;
+  }
+  build() {
+    this.a.fill(-1);
+    this.e.fill(-1);
+    this.food.fill(-1);
+    for (let i = 0; i < this.count; i++) {
+      let t = this.type[i];
+      if (!t) continue;
+      let c =
+          (((this.y[i] / 16) | 0) + 2) * this.gw + ((this.x[i] / 16) | 0) + 2,
+        g = t === 4 ? this.food : t === 3 ? this.e : this.a;
+      this.cell[i] = c;
+      this.next[i] = g[c];
+      g[c] = i;
+    }
+  }
+  near(i, g, d, match = false) {
+    let b = -1,
+      x = this.x[i],
+      y = this.y[i],
+      c = this.cell[i],
+      w = this.gw;
+    for (let r = c - w; r <= c + w; r += w)
+      for (let k = r - 1; k <= r + 1; k++) {
+        let tries = 0;
+        for (let j = g[k]; j >= 0 && tries++ < 14; j = this.next[j]) {
+          if (
+            i === j ||
+            !this.type[j] ||
+            (g === this.e && this.type[j] !== 3) ||
+            (match && (j === 0 || this.pair[j] >= 0 || this.seen[j]))
+          )
+            continue;
+          let u = this.x[j] - x,
+            v = this.y[j] - y,
+            z = u * u + v * v;
+          if (z < d) {
+            d = z;
+            b = j;
+            if (z < 4) return j;
+          }
+        }
+      }
+    return b;
+  }
+  divide() {
+    this.cancelPairs();
+    let end = this.count;
+    this.seen.fill(0, 0, end);
+    for (let i = 0; i < end; i++) {
+      if (
+        this.type[i] < 1 ||
+        this.type[i] > 2 ||
+        this.mass[i] < 20 ||
+        this.seen[i]
+      )
+        continue;
+      if (!this.free.length && this.count >= this.cap) break;
+      let m = i ? this.mass[i] * 0.5 : 10;
+      this.mass[i] -= m;
+      let angle = i * 2.4 + this.tick * 0.71,
+        r = i ? 6 : Math.sqrt(this.mass[0]) * 0.78 + 6,
+        u = Math.cos(angle) * r,
+        v = Math.sin(angle) * r;
+      let j = this.spawn(
+        2,
+        Math.max(4, Math.min(this.w - 4, this.x[i] + u)),
+        Math.max(4, Math.min(this.h - 4, this.y[i] + v)),
+        m,
+      );
+      this.seen[j] = 1;
+      this.ox[j] = this.ox[i] + u;
+      this.oy[j] = this.oy[i] + v;
+      this.flash[i] = this.flash[j] = 4;
+    }
+  }
+  cancelPairs() {
+    this.pair.fill(-1, 0, this.count);
+  }
+  join() {
+    this.cancelPairs();
+    this.build();
+    this.seen.fill(0, 0, this.count);
+    for (let i = 1; i < this.count; i++)
+      if (this.type[i] === 2 && this.pair[i] < 0) {
+        let j = this.near(i, this.a, 16 * 16, true);
+        if (j > 0) {
+          this.pair[i] = j;
+          this.pair[j] = i;
+          this.seen[i] = this.seen[j] = 1;
+        }
+      }
+  }
+  input(k, v) {
+    if (k === "move") {
+      [this.mx, this.my] = v;
+      return;
+    }
+    if (k === "split") {
+      this.split = v;
+      if (v) {
+        this.merge = this.absorb = false;
+        this.divide();
+        this.st = this.tick;
+      }
+    }
+    if (k === "merge") {
+      this.merge = v;
+      this.absorb = false;
+      if (v) {
+        this.split = false;
+        this.join();
+        this.mt = this.tick;
+      }
+    }
+  }
+  step() {
+    if (this.mass[0] <= 0 || !this.enemy) return;
+    this.tick++;
+    if (this.split && (this.tick - this.st) % 5 === 0) this.divide();
+    if (this.merge && this.tick - this.mt === 10) {
+      this.absorb = true;
+      this.cancelPairs();
+    }
+    this.build();
+    if (this.tick % 8 === 0) this.field();
+    let {
+        x,
+        y,
+        mass: M,
+        type: T,
+        cd,
+        flash,
+        target,
+        pair,
+        ox,
+        oy,
+        dx,
+        dy,
+      } = this,
+      speed = 2.35,
+      hr = Math.sqrt(M[0]) * 0.78 + 3;
+    for (let i = 0; i < this.count; i++) {
+      let t = T[i];
+      if (!t || t === 4) continue;
+      if (flash[i]) flash[i]--;
+      if (cd[i]) cd[i]--;
+      let enemy = t === 3,
+        ux = 0,
+        uy = 0,
+        j = target[i],
+        pull = t === 2 && this.absorb,
+        link = pair[i],
+        dist = 0;
+      if (link >= 0 && (T[link] !== 2 || pair[link] !== i)) link = pair[i] = -1;
+      if (pull || link >= 0) {
+        j = pull ? 0 : link;
+        ux = x[j] - x[i];
+        uy = y[j] - y[i];
+        let reach = 2 + 0.75 * (Math.sqrt(M[j]) + Math.sqrt(M[i]));
+        if (ux * ux + uy * uy < reach * reach) {
+          M[j] += M[i];
+          flash[j] = 5;
+          pair[j] = -1;
+          this.erase(i);
+          continue;
+        }
+      } else {
+        if (
+          j < 0 ||
+          !T[j] ||
+          (enemy ? T[j] > 2 : T[j] !== 3) ||
+          ((i + this.tick) & 3) === 0
+        ) {
+          if (((i + this.tick) & 3) === 0 || !i || j >= 0) {
+            j = this.near(i, enemy ? this.a : this.e, 480);
+            target[i] = j;
+          } else j = -1;
+        }
+        if (
+          enemy &&
+          (j < 0 || hr > 24) &&
+          (x[i] - x[0]) ** 2 + (y[i] - y[0]) ** 2 < (hr + 7) ** 2
+        )
+          j = 0;
+        if (!i && hr > 16) {
+          let m = Math.ceil(hr / 16),
+            cc = this.cell[0],
+            best = (hr + 3) ** 2;
+          for (let row = -m; row <= m; row++)
+            for (let col = -m; col <= m; col++) {
+              let u = this.e[cc + row * this.gw + col];
+              if (!(u >= 0) || T[u] !== 3) continue;
+              let ds = (x[u] - x[0]) ** 2 + (y[u] - y[0]) ** 2;
+              if (ds < best) {
+                best = ds;
+                j = u;
+              }
+            }
+        }
+        if (!enemy && (!i || ((i + this.tick) & 1) === 0)) {
+          let f = this.near(i, this.food, 400);
+          if (f >= 0) {
+            let a = x[f] - x[i],
+              b = y[f] - y[i],
+              q = a * a + b * b;
+            if (q < (5 + Math.sqrt(M[i]) * 0.8) ** 2) {
+              let take = Math.min(M[f], 0.42 + 0.15 * this.tech[1]);
+              M[i] += take;
+              M[f] -= take;
+              if (M[f] <= 0.00001) this.erase(f);
+              if (i && j < 0) {
+                dx[i] = dy[i] = 0;
+                continue;
+              }
+            } else if (i && j < 0) {
+              ux = a;
+              uy = b;
+            }
+          }
+        }
+        if (j >= 0) {
+          let a = x[j] - x[i],
+            b = y[j] - y[i];
+          dist = a * a + b * b;
+          let reach = 5.6 + 0.78 * Math.sqrt(enemy ? M[j] : M[i]);
+          if (dist <= reach * reach) {
+            if (!cd[i] && (!enemy || M[j] > 0)) {
+              let relX = dx[i] - dx[j],
+                relY = dy[i] - dy[j];
+              let impact = Math.sqrt(4 + relX * relX + relY * relY);
+              let damage = enemy
+                ? (this.n ? 3.8 : 1.3 + 0.1 * this.stage) *
+                  (this.kind === 2 ? 0.72 : 1)
+                : M[i] *
+                  impact *
+                  (0.215 + this.tech[2] * 0.035) *
+                  (this.kind === 1 ? 1.32 : 1);
+              M[j] = Math.max(0, M[j] - damage);
+              flash[j] = 3;
+              cd[i] = enemy ? 16 : 10;
+              if (!M[j]) {
+                if (enemy) {
+                  if (j === 0) {
+                    this.ally--;
+                    return;
+                  }
+                  this.erase(j);
+                } else {
+                  T[j] = 4;
+                  M[j] = 8;
+                  this.enemy--;
+                  this.kills++;
+                  target[i] = -1;
+                }
+              }
+            }
+            if (i) {
+              dx[i] = dy[i] = 0;
+              continue;
+            }
+          } else if (i) {
+            ux = a;
+            uy = b;
+          }
+        }
+        if (!i) {
+          ux = this.mx;
+          uy = this.my;
+        } else if (!ux && !uy) {
+          if (enemy) {
+            ux = x[0] - x[i];
+            uy = y[0] - y[i];
+            if (this.n) {
+              let closest = this.guard[this.cell[i]];
+              if (closest >= 0 && T[closest] && T[closest] <= 2) {
+                ux = x[closest] - x[i];
+                uy = y[closest] - y[i];
+              }
+            }
+            if (Math.abs(ux) > 70) uy *= 0.16;
+          } else {
+            let march = this.n
+              ? Math.min(this.tick * 1.24, Math.max(0, -ox[i] + 65))
+              : 0;
+            ux = x[0] + ox[i] + march - x[i];
+            uy = y[0] + oy[i] - y[i];
+            let aim = this.front[this.cell[i]];
+            if (aim >= 0 && T[aim] === 3 && ux * ux + uy * uy < 210 * 210) {
+              let ax = x[aim] - x[i],
+                ay = y[aim] - y[i];
+              if (ax * ax + ay * ay < 200 * 200) {
+                ux = ax;
+                uy = ay;
+              }
+            }
+            if (ux * ux + uy * uy < 12) {
+              ux = uy = 0;
+            }
+          }
+        }
+        if (i) {
+          let q = (enemy ? this.e : this.a)[this.cell[i]];
+          if (q === i) q = this.next[i];
+          if (q > 0 && T[q] === t) {
+            let u = x[i] - x[q],
+              v = y[i] - y[q];
+            if (u * u + v * v < 38) {
+              ux += u * 10;
+              uy += v * 10;
+            }
+          }
+        }
+      }
+      let l = Math.sqrt(ux * ux + uy * uy),
+        s = enemy ? 1.48 : speed;
+      if (!l) {
+        dx[i] = dy[i] = 0;
+        continue;
+      }
+      let v = s / (i ? Math.max(l, s) : Math.max(l, 1));
+      dx[i] = ux * v;
+      dy[i] = uy * v;
+      x[i] = Math.max(4, Math.min(this.w - 4, x[i] + dx[i]));
+      y[i] = Math.max(4, Math.min(this.h - 4, y[i] + dy[i]));
+    }
+  }
+  pack(buf) {
+    let p = new Float32Array(buf),
+      k = 0;
+    for (let i = this.count - 1; i >= 0; i--) {
+      let t = this.type[i];
+      if (!t) continue;
+      p[k++] = this.x[i];
+      p[k++] = this.y[i];
+      p[k++] =
+        t <= 2
+          ? Math.sqrt(this.mass[i]) * 1.65 + 5
+          : t === 3
+            ? 11
+            : 3 + this.mass[i] * 0.75;
+      p[k++] =
+        (t === 4
+          ? 4
+          : this.flash[i] && i
+            ? 5
+            : t === 2
+              ? 2 + this.kind * 4
+              : t) + (t <= 2 && this.cd[i] > 5 ? (10 - this.cd[i]) * 0.125 : 0);
+      p[k++] = this.dx[i];
+      p[k++] = this.dy[i];
+    }
+    return k / 6;
+  }
+}
+</script>
+<script id=sourceB type=text/plain>
+// One view per lifetime. A slot can be recycled, a public reference cannot.
+class UnitView {
+  #data;
+  #slot;
+  constructor(data, slot) {
+    this.#data = data;
+    this.#slot = slot;
+  }
+  get alive() {
+    return this.#data.views[this.#slot] === this;
+  }
+  get #index() {
+    if (!this.alive) throw new ReferenceError("이미 제거된 개체");
+    return this.#slot;
+  }
+  get canDivide() {
+    return (this.kind === 1 || this.kind === 2) && this.mass >= 20;
+  }
+  releaseMass() {
+    const part = this.kind === 1 ? 10 : this.mass * 0.5;
+    this.mass -= part;
+    return part;
+  }
+  feedOn(corpse, rate) {
+    const amount = Math.min(corpse.mass, rate);
+    this.mass += amount;
+    corpse.mass -= amount;
+  }
+  absorb(other) {
+    this.mass += other.mass;
+    this.flash = 5;
+    this.partnerId = -1;
+  }
+  get x() {
+    return this.#data.x[this.#index];
+  }
+  set x(value) {
+    this.#data.x[this.#index] = value;
+  }
+  get y() {
+    return this.#data.y[this.#index];
+  }
+  set y(value) {
+    this.#data.y[this.#index] = value;
+  }
+  get mass() {
+    return this.#data.mass[this.#index];
+  }
+  set mass(value) {
+    this.#data.mass[this.#index] = value;
+  }
+  get offsetX() {
+    return this.#data.ox[this.#index];
+  }
+  set offsetX(value) {
+    this.#data.ox[this.#index] = value;
+  }
+  get offsetY() {
+    return this.#data.oy[this.#index];
+  }
+  set offsetY(value) {
+    this.#data.oy[this.#index] = value;
+  }
+  get velocityX() {
+    return this.#data.dx[this.#index];
+  }
+  set velocityX(value) {
+    this.#data.dx[this.#index] = value;
+  }
+  get velocityY() {
+    return this.#data.dy[this.#index];
+  }
+  set velocityY(value) {
+    this.#data.dy[this.#index] = value;
+  }
+  get kind() {
+    return this.#data.type[this.#index];
+  }
+  set kind(value) {
+    this.#data.type[this.#index] = value;
+  }
+  get cooldown() {
+    return this.#data.cd[this.#index];
+  }
+  set cooldown(value) {
+    this.#data.cd[this.#index] = value;
+  }
+  get flash() {
+    return this.#data.flash[this.#index];
+  }
+  set flash(value) {
+    this.#data.flash[this.#index] = value;
+  }
+  get marked() {
+    return this.#data.seen[this.#index];
+  }
+  set marked(value) {
+    this.#data.seen[this.#index] = value;
+  }
+  get targetId() {
+    return this.#data.target[this.#index];
+  }
+  set targetId(value) {
+    this.#data.target[this.#index] = value;
+  }
+  get partnerId() {
+    return this.#data.pair[this.#index];
+  }
+  set partnerId(value) {
+    this.#data.pair[this.#index] = value;
+  }
+  get cellId() {
+    return this.#data.cell[this.#index];
+  }
+  set cellId(value) {
+    this.#data.cell[this.#index] = value;
+  }
+}
+
+class Battle {
+  #data = {};
+  unit(id) {
+    return this.#data.views[id];
+  }
+
+  constructor(n, stage, tech, kind) {
+    this.n = n;
+    this.tech = tech;
+    this.kind = kind;
+    this.stage = stage;
+    this.tick = 0;
+    this.kills = 0;
+    this.mx = this.my = 0;
+    this.split = this.merge = false;
+    this.absorb = false;
+    this.free = [];
+    this.count = 0;
+    this.ally = this.enemy = 0;
+    this.limit = 0;
+    const m = n || [42, 112, 260, 600, 1400, 3500, 9000, 23000, 50000][stage],
+      cols = Math.ceil(Math.sqrt(m * 0.68)),
+      rows = Math.ceil(m / cols);
+    this.w = Math.max(580, cols * 24 + 300);
+    this.h = Math.max(344, rows * 11 + 120);
+    this.gw = Math.ceil(this.w / 16) + 4;
+    this.gh = Math.ceil(this.h / 16) + 4;
+    for (let k of ["a", "e", "food"])
+      this[k] = new Int32Array(this.gw * this.gh);
+    this.cap = 2 * m + Math.ceil((n ? n * 10 : 0) / 10) + m * 2 + 2000;
+    for (let k of ["x", "y", "mass", "ox", "oy", "dx", "dy"])
+      this.#data[k] = new Float32Array(this.cap);
+    for (let k of ["type", "cd", "flash", "lock", "seen"])
+      this.#data[k] = new Uint8Array(this.cap);
+    for (let k of ["next", "target", "cell", "pair"])
+      this.#data[k] = new Int32Array(this.cap);
+    this.#data.views = new Array(this.cap).fill(null);
+    this.#data.pair.fill(-1);
+    this.spawn(1, this.w / 2 - (n ? 112 : 76), this.h / 2, 320 + tech[0] * 90);
+    let seed = 1234;
+    const rand = () =>
+      (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+    for (let side = 0; side < 2; side++) {
+      const total = side ? m : n - 1;
+      for (let j = 0; j < total; j++) {
+        let row = Math.floor(j / cols),
+          col = j % cols,
+          oy = (row - (rows - 1) / 2) * 10 + (rand() - 0.5) * 4,
+          off = col * 11 + Math.sin(row * 0.22) * 7 + rand() * 4;
+        let x = this.w / 2 + (side ? 1 : -1) * (side ? 64 + off : 64 + off),
+          y = this.h / 2 + oy;
+        let id = this.spawn(
+          side ? 3 : 2,
+          x,
+          y,
+          side ? (n ? 9 : 4 + stage * 0.48) : 10,
+        );
+        const member = this.unit(id);
+        member.offsetX = x - this.unit(0).x;
+        member.offsetY = y - this.unit(0).y;
+        member.cooldown = j % 9;
+      }
+    }
+    this.build();
+    this.guard = new Int32Array(this.a.length);
+    this.front = new Int32Array(this.a.length);
+    this.queue = new Int32Array(this.a.length);
+    this.field();
+  }
+  field() {
+    this.mapTargets(this.e, this.front);
+    if (this.n) this.mapTargets(this.a, this.guard);
+  }
+  mapTargets(grid, f) {
+    let q = this.queue,
+      w = this.gw,
+      k = 0;
+    f.fill(-1);
+    for (let c = 0; c < f.length; c++)
+      if (grid[c] >= 0) {
+        q[k++] = c;
+        f[c] = grid[c];
+      }
+    for (let h = 0; h < k; h++) {
+      let c = q[h];
+      for (let j = 0; j < 4; j++) {
+        let a = c + (j === 0 ? w : j === 1 ? -w : j === 2 ? 1 : -1);
+        if (f[a] === -1 && (j < 2 || Math.floor(a / w) === Math.floor(c / w))) {
+          q[k++] = a;
+          f[a] = f[c];
+        }
+      }
+    }
+  }
+  spawn(t, x, y, m) {
+    let i = this.free.length ? this.free.pop() : this.count++;
+    this.#data.views[i] = new UnitView(this.#data, i);
+    this.#data.x[i] = x;
+    this.#data.y[i] = y;
+    this.#data.mass[i] = m;
+    this.#data.type[i] = t;
+    this.#data.target[i] = -1;
+    this.#data.pair[i] = -1;
+    this.#data.cd[i] =
+      this.#data.flash[i] =
+      this.#data.dx[i] =
+      this.#data.dy[i] =
+        0;
+    if (t === 3) this.enemy++;
+    else if (t <= 2) this.ally++;
+    return i;
+  }
+  erase(i) {
+    if (this.#data.type[i] === 2) this.ally--;
+    this.#data.type[i] = 0;
+    this.#data.mass[i] = 0;
+    this.#data.views[i] = null;
+    this.free.push(i);
+    this.#data.pair[i] = -1;
+  }
+  build() {
+    this.a.fill(-1);
+    this.e.fill(-1);
+    this.food.fill(-1);
+    for (let i = 0; i < this.count; i++) {
+      let t = this.#data.type[i];
+      if (!t) continue;
+      let c =
+          (((this.#data.y[i] / 16) | 0) + 2) * this.gw +
+          ((this.#data.x[i] / 16) | 0) +
+          2,
+        g = t === 4 ? this.food : t === 3 ? this.e : this.a;
+      this.#data.cell[i] = c;
+      this.#data.next[i] = g[c];
+      g[c] = i;
+    }
+  }
+  near(i, g, d, match = false) {
+    let b = -1,
+      x = this.#data.x[i],
+      y = this.#data.y[i],
+      c = this.#data.cell[i],
+      w = this.gw;
+    for (let r = c - w; r <= c + w; r += w)
+      for (let k = r - 1; k <= r + 1; k++) {
+        let tries = 0;
+        for (let j = g[k]; j >= 0 && tries++ < 14; j = this.#data.next[j]) {
+          if (
+            i === j ||
+            !this.#data.type[j] ||
+            (g === this.e && this.#data.type[j] !== 3) ||
+            (match &&
+              (j === 0 || this.#data.pair[j] >= 0 || this.#data.seen[j]))
+          )
+            continue;
+          let u = this.#data.x[j] - x,
+            v = this.#data.y[j] - y,
+            z = u * u + v * v;
+          if (z < d) {
+            d = z;
+            b = j;
+            if (z < 4) return j;
+          }
+        }
+      }
+    return b;
+  }
+  divide() {
+    this.cancelPairs();
+    let end = this.count;
+    this.#data.seen.fill(0, 0, end);
+    for (let i = 0; i < end; i++) {
+      const actor = this.unit(i);
+      if (!actor || !actor.canDivide || actor.marked) continue;
+      if (!this.free.length && this.count >= this.cap) break;
+      let m = actor.releaseMass();
+      let angle = i * 2.4 + this.tick * 0.71,
+        r = i ? 6 : Math.sqrt(this.unit(0).mass) * 0.78 + 6,
+        u = Math.cos(angle) * r,
+        v = Math.sin(angle) * r;
+      let j = this.spawn(
+        2,
+        Math.max(4, Math.min(this.w - 4, actor.x + u)),
+        Math.max(4, Math.min(this.h - 4, actor.y + v)),
+        m,
+      );
+      this.unit(j).marked = 1;
+      this.unit(j).offsetX = actor.offsetX + u;
+      this.unit(j).offsetY = actor.offsetY + v;
+      actor.flash = this.unit(j).flash = 4;
+    }
+  }
+  cancelPairs() {
+    this.#data.pair.fill(-1, 0, this.count);
+  }
+  join() {
+    this.cancelPairs();
+    this.build();
+    this.#data.seen.fill(0, 0, this.count);
+    for (let i = 1; i < this.count; i++) {
+      const actor = this.unit(i);
+      if (actor?.kind === 2 && actor.partnerId < 0) {
+        let j = this.near(i, this.a, 16 * 16, true);
+        if (j > 0) {
+          actor.partnerId = j;
+          this.unit(j).partnerId = i;
+          actor.marked = this.unit(j).marked = 1;
+        }
+      }
+    }
+  }
+  input(k, v) {
+    if (k === "move") {
+      [this.mx, this.my] = v;
+      return;
+    }
+    if (k === "split") {
+      this.split = v;
+      if (v) {
+        this.merge = this.absorb = false;
+        this.divide();
+        this.st = this.tick;
+      }
+    }
+    if (k === "merge") {
+      this.merge = v;
+      this.absorb = false;
+      if (v) {
+        this.split = false;
+        this.join();
+        this.mt = this.tick;
+      }
+    }
+  }
+  step() {
+    if (this.unit(0).mass <= 0 || !this.enemy) return;
+    this.tick++;
+    if (this.split && (this.tick - this.st) % 5 === 0) this.divide();
+    if (this.merge && this.tick - this.mt === 10) {
+      this.absorb = true;
+      this.cancelPairs();
+    }
+    this.build();
+    if (this.tick % 8 === 0) this.field();
+    const leader = this.unit(0);
+    let speed = 2.35,
+      hr = Math.sqrt(leader.mass) * 0.78 + 3;
+    for (let i = 0; i < this.count; i++) {
+      const actor = this.unit(i);
+      if (!actor || actor.kind === 4) continue;
+      let t = actor.kind;
+      if (actor.flash) actor.flash--;
+      if (actor.cooldown) actor.cooldown--;
+      let enemy = t === 3,
+        ux = 0,
+        uy = 0,
+        j = actor.targetId,
+        pull = t === 2 && this.absorb,
+        link = actor.partnerId,
+        dist = 0;
+      if (
+        link >= 0 &&
+        (this.unit(link)?.kind !== 2 || this.unit(link).partnerId !== i)
+      )
+        link = actor.partnerId = -1;
+      if (pull || link >= 0) {
+        j = pull ? 0 : link;
+        ux = this.unit(j).x - actor.x;
+        uy = this.unit(j).y - actor.y;
+        let reach =
+          2 + 0.75 * (Math.sqrt(this.unit(j).mass) + Math.sqrt(actor.mass));
+        if (ux * ux + uy * uy < reach * reach) {
+          this.unit(j).absorb(actor);
+          this.erase(i);
+          continue;
+        }
+      } else {
+        if (
+          j < 0 ||
+          !this.unit(j)?.kind ||
+          (enemy ? this.unit(j)?.kind > 2 : this.unit(j)?.kind !== 3) ||
+          ((i + this.tick) & 3) === 0
+        ) {
+          if (((i + this.tick) & 3) === 0 || !i || j >= 0) {
+            j = this.near(i, enemy ? this.a : this.e, 480);
+            actor.targetId = j;
+          } else j = -1;
+        }
+        if (
+          enemy &&
+          (j < 0 || hr > 24) &&
+          (actor.x - leader.x) ** 2 + (actor.y - leader.y) ** 2 < (hr + 7) ** 2
+        )
+          j = 0;
+        if (!i && hr > 16) {
+          let m = Math.ceil(hr / 16),
+            cc = leader.cellId,
+            best = (hr + 3) ** 2;
+          for (let row = -m; row <= m; row++)
+            for (let col = -m; col <= m; col++) {
+              let u = this.e[cc + row * this.gw + col];
+              if (!(u >= 0) || this.unit(u)?.kind !== 3) continue;
+              let ds =
+                (this.unit(u).x - leader.x) ** 2 +
+                (this.unit(u).y - leader.y) ** 2;
+              if (ds < best) {
+                best = ds;
+                j = u;
+              }
+            }
+        }
+        if (!enemy && (!i || ((i + this.tick) & 1) === 0)) {
+          let f = this.near(i, this.food, 400);
+          if (f >= 0) {
+            let a = this.unit(f).x - actor.x,
+              b = this.unit(f).y - actor.y,
+              q = a * a + b * b;
+            if (q < (5 + Math.sqrt(actor.mass) * 0.8) ** 2) {
+              actor.feedOn(this.unit(f), 0.42 + 0.15 * this.tech[1]);
+              if (this.unit(f).mass <= 0.00001) this.erase(f);
+              if (i && j < 0) {
+                actor.velocityX = actor.velocityY = 0;
+                continue;
+              }
+            } else if (i && j < 0) {
+              ux = a;
+              uy = b;
+            }
+          }
+        }
+        if (j >= 0) {
+          const victim = this.unit(j);
+          let a = victim.x - actor.x,
+            b = victim.y - actor.y;
+          dist = a * a + b * b;
+          let reach = 5.6 + 0.78 * Math.sqrt(enemy ? victim.mass : actor.mass);
+          if (dist <= reach * reach) {
+            if (!actor.cooldown && (!enemy || victim.mass > 0)) {
+              let relX = actor.velocityX - victim.velocityX,
+                relY = actor.velocityY - victim.velocityY;
+              let impact = Math.sqrt(4 + relX * relX + relY * relY);
+              let damage = enemy
+                ? (this.n ? 3.8 : 1.3 + 0.1 * this.stage) *
+                  (this.kind === 2 ? 0.72 : 1)
+                : actor.mass *
+                  impact *
+                  (0.215 + this.tech[2] * 0.035) *
+                  (this.kind === 1 ? 1.32 : 1);
+              victim.mass = Math.max(0, victim.mass - damage);
+              victim.flash = 3;
+              actor.cooldown = enemy ? 16 : 10;
+              if (!victim.mass) {
+                if (enemy) {
+                  if (j === 0) {
+                    this.ally--;
+                    return;
+                  }
+                  this.erase(j);
+                } else {
+                  victim.kind = 4;
+                  victim.mass = 8;
+                  this.enemy--;
+                  this.kills++;
+                  actor.targetId = -1;
+                }
+              }
+            }
+            if (i) {
+              actor.velocityX = actor.velocityY = 0;
+              continue;
+            }
+          } else if (i) {
+            ux = a;
+            uy = b;
+          }
+        }
+        if (!i) {
+          ux = this.mx;
+          uy = this.my;
+        } else if (!ux && !uy) {
+          if (enemy) {
+            ux = leader.x - actor.x;
+            uy = leader.y - actor.y;
+            if (this.n) {
+              let closest = this.guard[actor.cellId];
+              if (
+                closest >= 0 &&
+                this.unit(closest)?.kind &&
+                this.unit(closest)?.kind <= 2
+              ) {
+                ux = this.unit(closest).x - actor.x;
+                uy = this.unit(closest).y - actor.y;
+              }
+            }
+            if (Math.abs(ux) > 70) uy *= 0.16;
+          } else {
+            let march = this.n
+              ? Math.min(this.tick * 1.24, Math.max(0, -actor.offsetX + 65))
+              : 0;
+            ux = leader.x + actor.offsetX + march - actor.x;
+            uy = leader.y + actor.offsetY - actor.y;
+            let aim = this.front[actor.cellId];
+            if (
+              aim >= 0 &&
+              this.unit(aim)?.kind === 3 &&
+              ux * ux + uy * uy < 210 * 210
+            ) {
+              let ax = this.unit(aim).x - actor.x,
+                ay = this.unit(aim).y - actor.y;
+              if (ax * ax + ay * ay < 200 * 200) {
+                ux = ax;
+                uy = ay;
+              }
+            }
+            if (ux * ux + uy * uy < 12) {
+              ux = uy = 0;
+            }
+          }
+        }
+        if (i) {
+          let q = (enemy ? this.e : this.a)[actor.cellId];
+          if (q === i) q = this.#data.next[i];
+          if (q > 0 && this.unit(q)?.kind === t) {
+            let u = actor.x - this.unit(q).x,
+              v = actor.y - this.unit(q).y;
+            if (u * u + v * v < 38) {
+              ux += u * 10;
+              uy += v * 10;
+            }
+          }
+        }
+      }
+      let l = Math.sqrt(ux * ux + uy * uy),
+        s = enemy ? 1.48 : speed;
+      if (!l) {
+        actor.velocityX = actor.velocityY = 0;
+        continue;
+      }
+      let v = s / (i ? Math.max(l, s) : Math.max(l, 1));
+      actor.velocityX = ux * v;
+      actor.velocityY = uy * v;
+      actor.x = Math.max(4, Math.min(this.w - 4, actor.x + actor.velocityX));
+      actor.y = Math.max(4, Math.min(this.h - 4, actor.y + actor.velocityY));
+    }
+  }
+  pack(buf) {
+    let p = new Float32Array(buf),
+      k = 0;
+    for (let i = this.count - 1; i >= 0; i--) {
+      let t = this.#data.type[i];
+      if (!t) continue;
+      p[k++] = this.#data.x[i];
+      p[k++] = this.#data.y[i];
+      p[k++] =
+        t <= 2
+          ? Math.sqrt(this.#data.mass[i]) * 1.65 + 5
+          : t === 3
+            ? 11
+            : 3 + this.#data.mass[i] * 0.75;
+      p[k++] =
+        (t === 4
+          ? 4
+          : this.#data.flash[i] && i
+            ? 5
+            : t === 2
+              ? 2 + this.kind * 4
+              : t) +
+        (t <= 2 && this.#data.cd[i] > 5 ? (10 - this.#data.cd[i]) * 0.125 : 0);
+      p[k++] = this.#data.dx[i];
+      p[k++] = this.#data.dy[i];
+    }
+    return k / 6;
+  }
+}
+</script>
+<script id=sourceC type=text/plain>
+let revokeView;
+
+// One view per lifetime. A slot can be recycled, a public reference cannot.
+class UnitView {
+  #data;
+  #slot;
+  constructor(data, slot) {
+    this.#data = data;
+    this.#slot = slot;
+  }
+  get alive() {
+    return this.#data !== null;
+  }
+  static {
+    revokeView = (view) => {
+      view.#data = null;
+    };
+  }
+  get canDivide() {
+    return (this.kind === 1 || this.kind === 2) && this.mass >= 20;
+  }
+  releaseMass() {
+    const part = this.kind === 1 ? 10 : this.mass * 0.5;
+    this.mass -= part;
+    return part;
+  }
+  feedOn(corpse, rate) {
+    const amount = Math.min(corpse.mass, rate);
+    this.mass += amount;
+    corpse.mass -= amount;
+  }
+  absorb(other) {
+    this.mass += other.mass;
+    this.flash = 5;
+    this.partnerId = -1;
+  }
+  get x() {
+    return this.#data.x[this.#slot];
+  }
+  set x(value) {
+    this.#data.x[this.#slot] = value;
+  }
+  get y() {
+    return this.#data.y[this.#slot];
+  }
+  set y(value) {
+    this.#data.y[this.#slot] = value;
+  }
+  get mass() {
+    return this.#data.mass[this.#slot];
+  }
+  set mass(value) {
+    this.#data.mass[this.#slot] = value;
+  }
+  get offsetX() {
+    return this.#data.ox[this.#slot];
+  }
+  set offsetX(value) {
+    this.#data.ox[this.#slot] = value;
+  }
+  get offsetY() {
+    return this.#data.oy[this.#slot];
+  }
+  set offsetY(value) {
+    this.#data.oy[this.#slot] = value;
+  }
+  get velocityX() {
+    return this.#data.dx[this.#slot];
+  }
+  set velocityX(value) {
+    this.#data.dx[this.#slot] = value;
+  }
+  get velocityY() {
+    return this.#data.dy[this.#slot];
+  }
+  set velocityY(value) {
+    this.#data.dy[this.#slot] = value;
+  }
+  get kind() {
+    return this.#data.type[this.#slot];
+  }
+  set kind(value) {
+    this.#data.type[this.#slot] = value;
+  }
+  get cooldown() {
+    return this.#data.cd[this.#slot];
+  }
+  set cooldown(value) {
+    this.#data.cd[this.#slot] = value;
+  }
+  get flash() {
+    return this.#data.flash[this.#slot];
+  }
+  set flash(value) {
+    this.#data.flash[this.#slot] = value;
+  }
+  get marked() {
+    return this.#data.seen[this.#slot];
+  }
+  set marked(value) {
+    this.#data.seen[this.#slot] = value;
+  }
+  get targetId() {
+    return this.#data.target[this.#slot];
+  }
+  set targetId(value) {
+    this.#data.target[this.#slot] = value;
+  }
+  get partnerId() {
+    return this.#data.pair[this.#slot];
+  }
+  set partnerId(value) {
+    this.#data.pair[this.#slot] = value;
+  }
+  get cellId() {
+    return this.#data.cell[this.#slot];
+  }
+  set cellId(value) {
+    this.#data.cell[this.#slot] = value;
+  }
+}
+
+class Battle {
+  #data = {};
+  unit(id) {
+    return this.#data.views[id];
+  }
+
+  constructor(n, stage, tech, kind) {
+    this.n = n;
+    this.tech = tech;
+    this.kind = kind;
+    this.stage = stage;
+    this.tick = 0;
+    this.kills = 0;
+    this.mx = this.my = 0;
+    this.split = this.merge = false;
+    this.absorb = false;
+    this.free = [];
+    this.count = 0;
+    this.ally = this.enemy = 0;
+    this.limit = 0;
+    const m = n || [42, 112, 260, 600, 1400, 3500, 9000, 23000, 50000][stage],
+      cols = Math.ceil(Math.sqrt(m * 0.68)),
+      rows = Math.ceil(m / cols);
+    this.w = Math.max(580, cols * 24 + 300);
+    this.h = Math.max(344, rows * 11 + 120);
+    this.gw = Math.ceil(this.w / 16) + 4;
+    this.gh = Math.ceil(this.h / 16) + 4;
+    for (let k of ["a", "e", "food"])
+      this[k] = new Int32Array(this.gw * this.gh);
+    this.cap = 2 * m + Math.ceil((n ? n * 10 : 0) / 10) + m * 2 + 2000;
+    for (let k of ["x", "y", "mass", "ox", "oy", "dx", "dy"])
+      this.#data[k] = new Float32Array(this.cap);
+    for (let k of ["type", "cd", "flash", "lock", "seen"])
+      this.#data[k] = new Uint8Array(this.cap);
+    for (let k of ["next", "target", "cell", "pair"])
+      this.#data[k] = new Int32Array(this.cap);
+    this.#data.views = new Array(this.cap).fill(null);
+    this.#data.pair.fill(-1);
+    this.spawn(1, this.w / 2 - (n ? 112 : 76), this.h / 2, 320 + tech[0] * 90);
+    let seed = 1234;
+    const rand = () =>
+      (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+    for (let side = 0; side < 2; side++) {
+      const total = side ? m : n - 1;
+      for (let j = 0; j < total; j++) {
+        let row = Math.floor(j / cols),
+          col = j % cols,
+          oy = (row - (rows - 1) / 2) * 10 + (rand() - 0.5) * 4,
+          off = col * 11 + Math.sin(row * 0.22) * 7 + rand() * 4;
+        let x = this.w / 2 + (side ? 1 : -1) * (side ? 64 + off : 64 + off),
+          y = this.h / 2 + oy;
+        let id = this.spawn(
+          side ? 3 : 2,
+          x,
+          y,
+          side ? (n ? 9 : 4 + stage * 0.48) : 10,
+        );
+        const member = this.unit(id);
+        member.offsetX = x - this.unit(0).x;
+        member.offsetY = y - this.unit(0).y;
+        member.cooldown = j % 9;
+      }
+    }
+    this.build();
+    this.guard = new Int32Array(this.a.length);
+    this.front = new Int32Array(this.a.length);
+    this.queue = new Int32Array(this.a.length);
+    this.field();
+  }
+  field() {
+    this.mapTargets(this.e, this.front);
+    if (this.n) this.mapTargets(this.a, this.guard);
+  }
+  mapTargets(grid, f) {
+    let q = this.queue,
+      w = this.gw,
+      k = 0;
+    f.fill(-1);
+    for (let c = 0; c < f.length; c++)
+      if (grid[c] >= 0) {
+        q[k++] = c;
+        f[c] = grid[c];
+      }
+    for (let h = 0; h < k; h++) {
+      let c = q[h];
+      for (let j = 0; j < 4; j++) {
+        let a = c + (j === 0 ? w : j === 1 ? -w : j === 2 ? 1 : -1);
+        if (f[a] === -1 && (j < 2 || Math.floor(a / w) === Math.floor(c / w))) {
+          q[k++] = a;
+          f[a] = f[c];
+        }
+      }
+    }
+  }
+  spawn(t, x, y, m) {
+    let i = this.free.length ? this.free.pop() : this.count++;
+    this.#data.views[i] = new UnitView(this.#data, i);
+    this.#data.x[i] = x;
+    this.#data.y[i] = y;
+    this.#data.mass[i] = m;
+    this.#data.type[i] = t;
+    this.#data.target[i] = -1;
+    this.#data.pair[i] = -1;
+    this.#data.cd[i] =
+      this.#data.flash[i] =
+      this.#data.dx[i] =
+      this.#data.dy[i] =
+        0;
+    if (t === 3) this.enemy++;
+    else if (t <= 2) this.ally++;
+    return i;
+  }
+  erase(i) {
+    if (this.#data.type[i] === 2) this.ally--;
+    this.#data.type[i] = 0;
+    this.#data.mass[i] = 0;
+    revokeView(this.#data.views[i]);
+    this.#data.views[i] = null;
+    this.free.push(i);
+    this.#data.pair[i] = -1;
+  }
+  build() {
+    this.a.fill(-1);
+    this.e.fill(-1);
+    this.food.fill(-1);
+    for (let i = 0; i < this.count; i++) {
+      let t = this.#data.type[i];
+      if (!t) continue;
+      let c =
+          (((this.#data.y[i] / 16) | 0) + 2) * this.gw +
+          ((this.#data.x[i] / 16) | 0) +
+          2,
+        g = t === 4 ? this.food : t === 3 ? this.e : this.a;
+      this.#data.cell[i] = c;
+      this.#data.next[i] = g[c];
+      g[c] = i;
+    }
+  }
+  near(i, g, d, match = false) {
+    let b = -1,
+      x = this.#data.x[i],
+      y = this.#data.y[i],
+      c = this.#data.cell[i],
+      w = this.gw;
+    for (let r = c - w; r <= c + w; r += w)
+      for (let k = r - 1; k <= r + 1; k++) {
+        let tries = 0;
+        for (let j = g[k]; j >= 0 && tries++ < 14; j = this.#data.next[j]) {
+          if (
+            i === j ||
+            !this.#data.type[j] ||
+            (g === this.e && this.#data.type[j] !== 3) ||
+            (match &&
+              (j === 0 || this.#data.pair[j] >= 0 || this.#data.seen[j]))
+          )
+            continue;
+          let u = this.#data.x[j] - x,
+            v = this.#data.y[j] - y,
+            z = u * u + v * v;
+          if (z < d) {
+            d = z;
+            b = j;
+            if (z < 4) return j;
+          }
+        }
+      }
+    return b;
+  }
+  divide() {
+    this.cancelPairs();
+    let end = this.count;
+    this.#data.seen.fill(0, 0, end);
+    for (let i = 0; i < end; i++) {
+      const actor = this.unit(i);
+      if (!actor || !actor.canDivide || actor.marked) continue;
+      if (!this.free.length && this.count >= this.cap) break;
+      let m = actor.releaseMass();
+      let angle = i * 2.4 + this.tick * 0.71,
+        r = i ? 6 : Math.sqrt(this.unit(0).mass) * 0.78 + 6,
+        u = Math.cos(angle) * r,
+        v = Math.sin(angle) * r;
+      let j = this.spawn(
+        2,
+        Math.max(4, Math.min(this.w - 4, actor.x + u)),
+        Math.max(4, Math.min(this.h - 4, actor.y + v)),
+        m,
+      );
+      this.unit(j).marked = 1;
+      this.unit(j).offsetX = actor.offsetX + u;
+      this.unit(j).offsetY = actor.offsetY + v;
+      actor.flash = this.unit(j).flash = 4;
+    }
+  }
+  cancelPairs() {
+    this.#data.pair.fill(-1, 0, this.count);
+  }
+  join() {
+    this.cancelPairs();
+    this.build();
+    this.#data.seen.fill(0, 0, this.count);
+    for (let i = 1; i < this.count; i++) {
+      const actor = this.unit(i);
+      if (actor?.kind === 2 && actor.partnerId < 0) {
+        let j = this.near(i, this.a, 16 * 16, true);
+        if (j > 0) {
+          actor.partnerId = j;
+          this.unit(j).partnerId = i;
+          actor.marked = this.unit(j).marked = 1;
+        }
+      }
+    }
+  }
+  input(k, v) {
+    if (k === "move") {
+      [this.mx, this.my] = v;
+      return;
+    }
+    if (k === "split") {
+      this.split = v;
+      if (v) {
+        this.merge = this.absorb = false;
+        this.divide();
+        this.st = this.tick;
+      }
+    }
+    if (k === "merge") {
+      this.merge = v;
+      this.absorb = false;
+      if (v) {
+        this.split = false;
+        this.join();
+        this.mt = this.tick;
+      }
+    }
+  }
+  step() {
+    if (this.unit(0).mass <= 0 || !this.enemy) return;
+    this.tick++;
+    if (this.split && (this.tick - this.st) % 5 === 0) this.divide();
+    if (this.merge && this.tick - this.mt === 10) {
+      this.absorb = true;
+      this.cancelPairs();
+    }
+    this.build();
+    if (this.tick % 8 === 0) this.field();
+    const leader = this.unit(0);
+    let speed = 2.35,
+      hr = Math.sqrt(leader.mass) * 0.78 + 3;
+    for (let i = 0; i < this.count; i++) {
+      const actor = this.unit(i);
+      if (!actor || actor.kind === 4) continue;
+      let t = actor.kind;
+      if (actor.flash) actor.flash--;
+      if (actor.cooldown) actor.cooldown--;
+      let enemy = t === 3,
+        ux = 0,
+        uy = 0,
+        j = actor.targetId,
+        pull = t === 2 && this.absorb,
+        link = actor.partnerId,
+        dist = 0;
+      if (
+        link >= 0 &&
+        (this.unit(link)?.kind !== 2 || this.unit(link).partnerId !== i)
+      )
+        link = actor.partnerId = -1;
+      if (pull || link >= 0) {
+        j = pull ? 0 : link;
+        ux = this.unit(j).x - actor.x;
+        uy = this.unit(j).y - actor.y;
+        let reach =
+          2 + 0.75 * (Math.sqrt(this.unit(j).mass) + Math.sqrt(actor.mass));
+        if (ux * ux + uy * uy < reach * reach) {
+          this.unit(j).absorb(actor);
+          this.erase(i);
+          continue;
+        }
+      } else {
+        if (
+          j < 0 ||
+          !this.unit(j)?.kind ||
+          (enemy ? this.unit(j)?.kind > 2 : this.unit(j)?.kind !== 3) ||
+          ((i + this.tick) & 3) === 0
+        ) {
+          if (((i + this.tick) & 3) === 0 || !i || j >= 0) {
+            j = this.near(i, enemy ? this.a : this.e, 480);
+            actor.targetId = j;
+          } else j = -1;
+        }
+        if (
+          enemy &&
+          (j < 0 || hr > 24) &&
+          (actor.x - leader.x) ** 2 + (actor.y - leader.y) ** 2 < (hr + 7) ** 2
+        )
+          j = 0;
+        if (!i && hr > 16) {
+          let m = Math.ceil(hr / 16),
+            cc = leader.cellId,
+            best = (hr + 3) ** 2;
+          for (let row = -m; row <= m; row++)
+            for (let col = -m; col <= m; col++) {
+              let u = this.e[cc + row * this.gw + col];
+              if (!(u >= 0) || this.unit(u)?.kind !== 3) continue;
+              let ds =
+                (this.unit(u).x - leader.x) ** 2 +
+                (this.unit(u).y - leader.y) ** 2;
+              if (ds < best) {
+                best = ds;
+                j = u;
+              }
+            }
+        }
+        if (!enemy && (!i || ((i + this.tick) & 1) === 0)) {
+          let f = this.near(i, this.food, 400);
+          if (f >= 0) {
+            let a = this.unit(f).x - actor.x,
+              b = this.unit(f).y - actor.y,
+              q = a * a + b * b;
+            if (q < (5 + Math.sqrt(actor.mass) * 0.8) ** 2) {
+              actor.feedOn(this.unit(f), 0.42 + 0.15 * this.tech[1]);
+              if (this.unit(f).mass <= 0.00001) this.erase(f);
+              if (i && j < 0) {
+                actor.velocityX = actor.velocityY = 0;
+                continue;
+              }
+            } else if (i && j < 0) {
+              ux = a;
+              uy = b;
+            }
+          }
+        }
+        if (j >= 0) {
+          const victim = this.unit(j);
+          let a = victim.x - actor.x,
+            b = victim.y - actor.y;
+          dist = a * a + b * b;
+          let reach = 5.6 + 0.78 * Math.sqrt(enemy ? victim.mass : actor.mass);
+          if (dist <= reach * reach) {
+            if (!actor.cooldown && (!enemy || victim.mass > 0)) {
+              let relX = actor.velocityX - victim.velocityX,
+                relY = actor.velocityY - victim.velocityY;
+              let impact = Math.sqrt(4 + relX * relX + relY * relY);
+              let damage = enemy
+                ? (this.n ? 3.8 : 1.3 + 0.1 * this.stage) *
+                  (this.kind === 2 ? 0.72 : 1)
+                : actor.mass *
+                  impact *
+                  (0.215 + this.tech[2] * 0.035) *
+                  (this.kind === 1 ? 1.32 : 1);
+              victim.mass = Math.max(0, victim.mass - damage);
+              victim.flash = 3;
+              actor.cooldown = enemy ? 16 : 10;
+              if (!victim.mass) {
+                if (enemy) {
+                  if (j === 0) {
+                    this.ally--;
+                    return;
+                  }
+                  this.erase(j);
+                } else {
+                  victim.kind = 4;
+                  victim.mass = 8;
+                  this.enemy--;
+                  this.kills++;
+                  actor.targetId = -1;
+                }
+              }
+            }
+            if (i) {
+              actor.velocityX = actor.velocityY = 0;
+              continue;
+            }
+          } else if (i) {
+            ux = a;
+            uy = b;
+          }
+        }
+        if (!i) {
+          ux = this.mx;
+          uy = this.my;
+        } else if (!ux && !uy) {
+          if (enemy) {
+            ux = leader.x - actor.x;
+            uy = leader.y - actor.y;
+            if (this.n) {
+              let closest = this.guard[actor.cellId];
+              if (
+                closest >= 0 &&
+                this.unit(closest)?.kind &&
+                this.unit(closest)?.kind <= 2
+              ) {
+                ux = this.unit(closest).x - actor.x;
+                uy = this.unit(closest).y - actor.y;
+              }
+            }
+            if (Math.abs(ux) > 70) uy *= 0.16;
+          } else {
+            let march = this.n
+              ? Math.min(this.tick * 1.24, Math.max(0, -actor.offsetX + 65))
+              : 0;
+            ux = leader.x + actor.offsetX + march - actor.x;
+            uy = leader.y + actor.offsetY - actor.y;
+            let aim = this.front[actor.cellId];
+            if (
+              aim >= 0 &&
+              this.unit(aim)?.kind === 3 &&
+              ux * ux + uy * uy < 210 * 210
+            ) {
+              let ax = this.unit(aim).x - actor.x,
+                ay = this.unit(aim).y - actor.y;
+              if (ax * ax + ay * ay < 200 * 200) {
+                ux = ax;
+                uy = ay;
+              }
+            }
+            if (ux * ux + uy * uy < 12) {
+              ux = uy = 0;
+            }
+          }
+        }
+        if (i) {
+          let q = (enemy ? this.e : this.a)[actor.cellId];
+          if (q === i) q = this.#data.next[i];
+          if (q > 0 && this.unit(q)?.kind === t) {
+            let u = actor.x - this.unit(q).x,
+              v = actor.y - this.unit(q).y;
+            if (u * u + v * v < 38) {
+              ux += u * 10;
+              uy += v * 10;
+            }
+          }
+        }
+      }
+      let l = Math.sqrt(ux * ux + uy * uy),
+        s = enemy ? 1.48 : speed;
+      if (!l) {
+        actor.velocityX = actor.velocityY = 0;
+        continue;
+      }
+      let v = s / (i ? Math.max(l, s) : Math.max(l, 1));
+      actor.velocityX = ux * v;
+      actor.velocityY = uy * v;
+      actor.x = Math.max(4, Math.min(this.w - 4, actor.x + actor.velocityX));
+      actor.y = Math.max(4, Math.min(this.h - 4, actor.y + actor.velocityY));
+    }
+  }
+  pack(buf) {
+    let p = new Float32Array(buf),
+      k = 0;
+    for (let i = this.count - 1; i >= 0; i--) {
+      let t = this.#data.type[i];
+      if (!t) continue;
+      p[k++] = this.#data.x[i];
+      p[k++] = this.#data.y[i];
+      p[k++] =
+        t <= 2
+          ? Math.sqrt(this.#data.mass[i]) * 1.65 + 5
+          : t === 3
+            ? 11
+            : 3 + this.#data.mass[i] * 0.75;
+      p[k++] =
+        (t === 4
+          ? 4
+          : this.#data.flash[i] && i
+            ? 5
+            : t === 2
+              ? 2 + this.kind * 4
+              : t) +
+        (t <= 2 && this.#data.cd[i] > 5 ? (10 - this.#data.cd[i]) * 0.125 : 0);
+      p[k++] = this.#data.dx[i];
+      p[k++] = this.#data.dy[i];
+    }
+    return k / 6;
+  }
+}
+</script>
+<script id=trial type=text/plain>
+function input(b,t){
+ if(t===30||t===120)b.input('merge',true)
+ if(t===31||t===139)b.input('merge',false)
+ if(t===50||t===160)b.input('split',true)
+ if(t===61||t===181)b.input('split',false)
+ if(t===200)b.input('move',[0,1])
+ if(t===230)b.input('move',[0,0])
+}
+function trial(Battle,n=50000,ticks=320){
+ const start=performance.now(),b=new Battle(n,0,[0,0,0],0)
+ const init=performance.now()-start,buf=new ArrayBuffer(b.cap*24),ms=[]
+ let size=0
+ for(let i=0;i<ticks;i++){
+ const t=performance.now()
+ input(b,i);b.step();size=b.pack(buf)
+ ms.push(performance.now()-t)
+ }
+ const total=performance.now()-start
+ ms.sort((a,b)=>a-b)
+ return {init,p50:ms[ticks>>1],p95:ms[Math.ceil(ticks*.95)-1],max:ms[ticks-1],slow:ms.filter(t=>t>50).length,total,end:[b.ally,b.enemy,b.kills,b.tick,size].join('/')}
+}
+</script>
+<script id=thread type=text/plain>
+let game,running=false,pool=[],timer,ms=[],last=0
+function frame(){
+ if(!pool.length)return
+ let buf=pool.pop(),n=game.pack(buf)
+ let {tick,ally,enemy,kills,w,h,absorb}=game
+ let p=ms.slice().sort((a,b)=>a-b)
+ postMessage({buf,n,tick,ally,enemy,kills,w,h,absorb,x:game.unit?game.unit(0).x:game.x[0],y:game.unit?game.unit(0).y:game.y[0],hp:game.unit?game.unit(0).mass:game.mass[0],p95:p[Math.floor(p.length*.95)]||0},[buf])
+}
+function loop(){
+ if(!running)return
+ let t=performance.now()
+ game.step()
+ if((!game.enemy||(game.unit?game.unit(0).mass:game.mass[0])<=0)){running=false;if(!pool.length)pool.push(new ArrayBuffer(game.cap*24))}
+ frame();ms.push(performance.now()-t);if(ms.length>100)ms.shift()
+ if(running)timer=setTimeout(loop,Math.max(0,50-(performance.now()-t)))
+}
+onmessage=({data:d})=>{
+ if(d.key==='new'){game=new Battle(...d.args);pool=Array.from({length:3},()=>new ArrayBuffer(game.cap*24));frame()}
+ else if(d.buf)pool.push(d.buf)
+ else if(d.key==='run'){clearTimeout(timer);running=d.v;if(running)loop()}
+ else game.input(d.key,d.v)
+}
+</script>
+<script>
+'use strict'
+const $=id=>document.getElementById(id),fmt=n=>Math.round(n).toLocaleString('en-US')
+function surface(w,h){let c=document.createElement('canvas');c.width=w;c.height=h;return c}
+function art(){
+ let atlas=surface(176,16),g=atlas.getContext('2d')
+ const rect=(x,y,w,h,c)=>{g.fillStyle=c;g.fillRect(x,y,w,h)}
+ for(let t of [1,2,3,4,5,6,10]){
+ g.save();g.translate(t*16,0)
+ let colors=t===6?['#422a66','#8553d9','#bd79ff','#ebbfff']:t===10?['#17335e','#276bb6','#64c4ff','#c1fdff']:['#103d35','#159970','#67e686','#d2ff93']
+ if(t===3){
+ let k='#362338';rect(4,5,8,9,k);rect(3,6,10,4,k);rect(5,3,6,2,k);rect(6,1,6,3,k);rect(7,2,4,2,'#ff5651');rect(10,3,2,2,'#d63749')
+ rect(4,6,8,3,'#bcc1c8');rect(5,5,5,2,'#fff0dc');rect(7,7,1,3,'#766589');rect(4,8,8,2,k);rect(5,8,1,1,'#ffd777');rect(8,8,1,1,'#ffd777');rect(5,10,6,3,'#ce4554');rect(4,13,3,2,k);rect(9,13,3,2,k)
+ rect(9,9,6,5,k);rect(10,10,4,3,'#fc6152');rect(11,10,1,3,'#ffdc86');rect(3,4,1,10,k);rect(2,3,3,3,k);rect(3,2,1,3,'#fff3c7')
+ }else if(t===4){rect(1,7,14,5,'#653337');rect(4,5,8,8,'#ae4944');rect(4,6,2,2,'#ff9075');rect(10,9,3,2,'#ff7354')}
+ else{
+ for(let y=4;y<=14;y++){let a=[5,3,2,2,1,1,0,0,0,1,3][y-4];rect(a,y,16-2*a,1,colors[0]);if(y>4&&y<14)rect(a+1,y,14-2*a,1,colors[y<7?3:y<12?2:1])}
+ rect(3,7,3,1,'white');rect(3,8,1,1,'white');rect(6,9,2,3,'#153336');rect(11,9,2,3,'#153336');rect(8,12,3,1,'#145341')
+ if(t===1){rect(4,0,1,5,'#553827');rect(11,0,1,5,'#553827');rect(4,3,8,3,'#6a4723');rect(5,2,6,3,'#ffa82a');rect(7,0,2,4,'#ffe56a');rect(4,1,2,2,'#ffeb70');rect(10,1,2,2,'#ffeb70');rect(5,4,6,1,'#fff48f')}
+ if(t===5){g.globalCompositeOperation='source-atop';rect(0,0,16,16,'#fff7cf')}
+ }g.restore()
+ }return atlas
+}
+class Renderer{
+ constructor(){
+ this.atlas=art();let c=$('units'),gl=this.gl=c.getContext('webgl2',{alpha:true,antialias:false,premultipliedAlpha:false})
+ if(!gl){this.ctx=c.getContext('2d',{alpha:true});this.palette=new Uint32Array([0,0xff7dfb96,0xff77f996,0xff4d56fd,0xff39488d,0xffc7f7ff,0xfff38ebd,0,0,0,0xffffc067]);return}
+ let program=gl.createProgram()
+ for(let [t,src] of [[gl.VERTEX_SHADER,`#version 300 es
+ layout(location=0) in vec4 a; layout(location=1) in vec2 dir;
+ uniform vec4 cam; uniform vec4 tm; out float tile;
+ void main(){tile=floor(a.w);vec2 p=(a.xy+dir*tm.y-cam.xy)*tm.x;
+ float size=max(1.35,a.z*tm.x);float hop=abs(sin(tm.z*.007+float(gl_VertexID)*7.123));
+ if(tile!=4.)p.y-=size*(fract(a.w)>0.0 ? sin(fract(a.w)*5.0)*0.48 : hop*(tile==3.0 ? 0.08 : 0.23));
+ gl_Position=vec4(p/cam.zw*vec2(2.,-2.),0,1);gl_PointSize=size;}`],
+ [gl.FRAGMENT_SHADER,`#version 300 es
+ precision mediump float;in float tile;uniform sampler2D atlas;uniform float farView;out vec4 color;
+ void main(){if(farView>0.5&&tile!=1.){color=vec4(tile==3.?vec3(1.,.39,.31):tile==4.?vec3(.52,.23,.25):tile==6.?vec3(.83,.55,1.):tile==10.?vec3(.35,.76,1.):vec3(.46,.99,.55),1.);return;}
+ color=texture(atlas,vec2((gl_PointCoord.x+tile)/11.,gl_PointCoord.y));if(color.a<.5)discard;}`]]){
+ let shader=gl.createShader(t);gl.shaderSource(shader,src);gl.compileShader(shader);if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(shader));gl.attachShader(program,shader)}
+ gl.linkProgram(program);gl.useProgram(program);this.cam=gl.getUniformLocation(program,'cam');this.tm=gl.getUniformLocation(program,'tm');this.far=gl.getUniformLocation(program,'farView')
+ gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,this.atlas)
+ for(let f of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,f,gl.NEAREST)
+ gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());for(let i=0;i<2;i++){gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,i?2:4,gl.FLOAT,false,24,i*16)}
+ }
+ draw(s,z,cx,cy,w,h,time,dt){
+ let gl=this.gl
+ if(gl){gl.viewport(0,0,w,h);gl.clear(gl.COLOR_BUFFER_BIT)
+ if(this.last!==s){gl.bufferData(gl.ARRAY_BUFFER,s.data,gl.DYNAMIC_DRAW);this.last=s}
+ gl.uniform4f(this.cam,cx,cy,w,h);gl.uniform4f(this.tm,z,dt,time,0);gl.uniform1f(this.far,z<.52?1:0);gl.drawArrays(gl.POINTS,0,s.n);return}
+ let g=this.ctx;g.imageSmoothingEnabled=false
+ if(z<.49){
+ if(!this.img||this.img.width!==w||this.img.height!==h){this.img=g.createImageData(w,h);this.pixels=new Uint32Array(this.img.data.buffer)}
+ let pix=this.pixels,p=s.data,tx=w/2-cx*z,ty=h/2-cy*z
+ pix.fill(0)
+ for(let i=0;i<p.length;i+=6){let x=(p[i]+dt*p[i+4])*z+tx|0,y=(p[i+1]+dt*p[i+5])*z+ty|0
+ if(x<1||x>=w-3||y<1||y>=h-3)continue
+ let t=p[i+3]|0,a=x+y*w,c=this.palette[t];pix[a]=c
+ if(t!==4&&z>.107){pix[a+1]=pix[a+w]=pix[a+w+1]=c;if(z>.26){pix[a+2]=pix[a+2+w]=pix[a+w+w]=pix[a+w+w+1]=c}}}
+ g.putImageData(this.img,0,0);return
+ }
+ g.clearRect(0,0,w,h)
+ for(let i=0,p=s.data;i<p.length;i+=6){let d=Math.max(1,p[i+2]*z),x=(p[i]+p[i+4]*dt-cx)*z+w/2-d/2,y=(p[i+1]+p[i+5]*dt-cy)*z+h/2-d/2;if(x<-d||y<-d||x>w||y>h)continue
+ let t=p[i+3]|0,hop=p[i+3]-t;if(d<5){g.fillStyle=t===3?'#ff6358':t===4?'#882d35':'#7aff94';g.fillRect(x|0,y|0,Math.ceil(d),Math.ceil(d))}
+ else g.drawImage(this.atlas,16*t,0,16,16,x|0,(y-(t===4?0:hop?Math.sin(hop*5)*d*.48:Math.abs(Math.sin(time*.007+i*1.187))*d*(t===3?.08:.21)))|0,d|0,d|0)}
+ }}
+function meadow(){
+ let c=surface(512,512),g=c.getContext('2d'),seed=43,R=n=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296*n)|0
+ function patch(x,y,r,color){g.fillStyle=color;for(let j=-r;j<=r;j+=2){let a=Math.round(Math.sqrt(r*r-j*j));g.fillRect(x-a,y+j,2*a,2)}}
+ g.fillStyle='#39785a';g.fillRect(0,0,512,512)
+ for(let i=0;i<370;i++)patch(R(512),R(512),4+R(25),['#3e805e','#407f59','#488961','#347658','#377455'][R(5)])
+ for(let i=0;i<4200;i++){let x=R(512),y=R(512);g.fillStyle=['#599d68','#316c52','#4a905f','#609961'][R(4)];g.fillRect(x,y,1+R(4),1);if(i%6===0){g.fillRect(x,y-2,1,2);g.fillRect(x+2,y-1,1,1)}if(i%36===0){g.fillStyle=i%72?'#ffe893':'#c0e9e0';g.fillRect(x,y-3,2,2)}}
+ for(let i=0;i<55;i++){let x=R(512),y=R(512),r=2+R(4);patch(x,y+2,r,'#235e49');patch(x,y,r,'#548175');g.fillStyle='#8cac88';g.fillRect(x-r+1,y-2,r,2)}
+ return c
+}
+</script>
+<script>
+const render=new Renderer(),grass=meadow(),land=$('land').getContext('2d'),fx=$('fx').getContext('2d'),names=['풀잎 초원','버섯 골짜기','여울목','초승달 숲','안개 구릉','바람 절벽','은빛 성벽','붉은 왕도','마지막 요새']
+let save={stage:0,points:0,tech:[0,0,0,0,0],kind:0},saved=true
+try{Object.assign(save,JSON.parse(localStorage.getItem('slime-bloom-02-benchmark')||'{}'))}catch{}
+function persist(){try{localStorage.setItem('slime-bloom-02-benchmark',JSON.stringify(save))}catch{saved=false}}
+let draws=[],worker,snap,arrival,phase='ready',w,h,z,cx,cy,wide=false,mag=1,lastF=0,fps=0,frames=0,frameTime=0,arena=0,result='',lastMap='',frozen=0,activeTime=0
+const send=(key,v)=>worker.postMessage({key,v})
+function resize(){let ratio=innerWidth/innerHeight;w=Math.round(Math.min(960,740*ratio));h=Math.round(w/ratio);for(let c of [$('land'),$('units'),$('fx')]){c.width=w;c.height=h}lastMap=''}
+resize();addEventListener('resize',resize)
+function ready(){
+ stopInputs();if(worker)worker.terminate();snap=null;phase='ready';arena=+$('mode').value;result=''
+ $('mode').options[0].textContent=String(save.stage+1).padStart(2,'0')+' · '+names[save.stage]
+ $('modal').hidden=$('actions').hidden=$('move').hidden=$('pause').hidden=true;$('start').hidden=$('pick').hidden=false;$('start').disabled=true
+ $('hint').innerHTML=arena?fmt(arena)+' 대 '+fmt(arena)+'　·　왕관을 쓴 본체를 지키세요':'본체 한 마리로 시작해요　·　꾹 눌러 분열하세요'
+ $('compare').textContent=variant+' · 성능 비교';worker=makeWorker(variant);worker.onmessage=({data:d})=>{
+ if(snap)worker.postMessage({buf:snap.buf},[snap.buf])
+ snap=d;d.data=new Float32Array(d.buf,0,d.n*6);arrival=performance.now()
+ if(phase==='ready')$('start').disabled=false
+ $('ac').textContent=fmt(d.ally);$('ec').textContent=fmt(d.enemy);$('hp').textContent=d.hp>0?fmt(Math.max(1,d.hp)):0;$('rp').textContent=fmt(save.points+d.kills)
+ if(phase==='play')$('hint').textContent=d.absorb?'본체로 흡수 중':buttons.split?'연속 분열 중':buttons.merge?'주변 합체':''
+ if(phase==='play'&&(d.hp<=0||!d.enemy)){
+ phase='end';stopInputs();save.points+=d.kills
+ let win=d.hp>0
+ result=(win?'승리':'본체 소멸')+'　·　'+fmt(d.kills)+' 처치'
+ if(win&&!arena){if(save.stage<8)save.stage++;else result='전 지역 정복！'}
+ persist();research()
+ }}
+ worker.postMessage({key:'new',args:[arena,save.stage,save.tech,save.kind]})
+ wide=false;mag=1;lastMap='';$('zoom').textContent='전체'
+}
+function play(){phase='play';$('actions').hidden=$('pause').hidden=$('move').hidden=false;$('start').hidden=$('pick').hidden=$('modal').hidden=true;$('hint').textContent='';send('run',true);move()}
+function pause(){if(phase!=='play')return;stopInputs();phase='paused';send('run',false);dialog('<h2>일시 정지</h2><p>이번 판을 중단하면 획득한 연구점도 사라져요.</p><div class=grid><button id=retire>전장 선택으로</button><button id=back>계속하기</button></div>');$('retire').onclick=ready;$('back').onclick=play}
+function dialog(html){$('box').innerHTML=html;$('modal').hidden=false}
+function help(){let resume=phase==='play';if(resume)pause()
+ dialog('<h2>슬라임 군단</h2><p><b>왕관이 본체예요.</b> WASD 또는 화면 드래그로 이동하세요. 군세는 본체를 따라 뛰며 적을 들이받고, 시체를 나눠 먹어 커져요.</p><p><b>좌클릭 · 분열</b>　질량 20부터 본체는 10씩, 자식은 절반씩 나눠요. 꾹 누르면 반복해요.</p><p><b>우클릭 · 합체</b>　가까운 자식끼리 합쳐요. 0.5초간 누르면 본체로 모여들고, 놓으면 흡수가 멈춰요.</p><p>적을 전멸시키면 승리해요. 본체의 질량이 바닥나면 패배해요. 전투 후 처치당 1점을 연구에 쓸 수 있어요.</p><button class=go id=back>확인</button>');$('back').onclick=()=>{if(resume)play();else $('modal').hidden=true}}
+function research(){
+ let tech=save.tech,items=[['시작 질량','본체 질량 +90',8],['소화력','흡수량 +0.15',10],['탄성','충돌 피해 계수 +0.035',15],['자수정종','공격력 +32%',28],['사파이어종','받는 피해 −28%',38]]
+ let html='<small>'+(result||'BLOOM　 /　 RESEARCH')+'</small><h2>연구소　<b>◆ '+fmt(save.points)+'</b></h2><small>공통 진화</small><div class=grid>'
+ for(let i=0;i<5;i++){
+ let [name,desc,price]=items[i],unlocked=i<3||tech[i-2]>0,owned=i>=3&&tech[i],cost=price*3**tech[i],max=i<3&&tech[i]>=7
+ if(i===3)html+='</div><small>종 분화　·　다음 판에 적용할 한 종을 선택하세요</small><div class=grid>'
+ html+='<button data-i="'+i+'" '+(max||!owned&&(!unlocked||save.points<cost)?'disabled':'')+' class="'+(save.kind===i-2&&i>=3?'on':'')+'">'+name+(i<3?' Lv.'+tech[i]:'')+'<small>'+desc+'</small><em>'+(max?'완료':owned?save.kind===i-2?'선택됨 · 해제':'선택':!unlocked?items[i-2][0]+' Lv.1 필요':'◆ '+fmt(cost))+'</em></button>'
+ }
+ dialog(html+'</div><small>'+(saved?'연구는 이 브라우저에 저장돼요.':'저장 제한으로 이번 실행에서만 유지돼요.')+'</small><br><button id=back class=go>'+(phase==='end'?'다음 전투 준비':'전장으로')+'</button>')
+ for(let b of $('box').querySelectorAll('[data-i]'))b.onclick=()=>{let i=+b.dataset.i;if(i<3||!tech[i]){save.points-=items[i][2]*3**tech[i];tech[i]++}if(i>=3)save.kind=save.kind===i-2?0:i-2;persist();research()}
+ $('back').onclick=ready
+}
+let keys={},buttons={},pointers=new Map(),stick=null,vx=0,vy=0
+function move(){if(phase==='play')send('move',[vx+(keys.KeyD||keys.ArrowRight?1:0)-(keys.KeyA||keys.ArrowLeft?1:0),vy+(keys.KeyS||keys.ArrowDown?1:0)-(keys.KeyW||keys.ArrowUp?1:0)])}
+function act(k,v){if(phase!=='play'||buttons[k]===v)return;buttons[k]=v;$(k).classList.toggle('held',v);send(k,v)}
+function stopInputs(){keys={};pointers.clear();stick=null;vx=vy=0;$('joy').hidden=true;for(let k of ['split','merge']){$(k).classList.remove('held');if(worker&&buttons[k])send(k,false)}buttons={};move()}
+oncontextmenu=e=>e.preventDefault()
+onkeydown=e=>{if(e.repeat)return;if(e.code==='Escape'){if(phase==='play')pause();else if($('back'))$('back').click();return}if(phase!=='play')return;keys[e.code]=1;move();if(e.code==='Space')act('split',true);if(e.code==='KeyE')act('merge',true)}
+onkeyup=e=>{keys[e.code]=0;move();if(e.code==='Space')act('split',false);if(e.code==='KeyE')act('merge',false)}
+onpointerdown=e=>{if(phase!=='play')return;let b=e.target.closest('button'),id=b?.id
+ if(b&&!['split','merge'].includes(id))return
+ if(!b&&e.pointerType!=='mouse'){if(stick)return;stick={id:e.pointerId,x:e.clientX,y:e.clientY};$('joy').hidden=false;$('joy').style.left=stick.x-44+'px';$('joy').style.top=stick.y-44+'px';$('joy').firstChild.style.transform='';return}
+ let key=id||(e.button===2?'merge':'split');pointers.set(e.pointerId,key);act(key,true)}
+onpointermove=e=>{if(stick?.id!==e.pointerId)return;vx=(e.clientX-stick.x)/36;vy=(e.clientY-stick.y)/36;let l=Math.max(1,Math.hypot(vx,vy));vx/=l;vy/=l;$('joy').firstChild.style.transform='translate('+vx*30+'px,'+vy*30+'px)';move()}
+onpointerup=onpointercancel=e=>{if(stick?.id===e.pointerId){vx=vy=0;stick=null;$('joy').hidden=true;move()}let k=pointers.get(e.pointerId);if(k){act(k,false);pointers.delete(e.pointerId)}}
+onblur=()=>{if(phase==='play')pause()}
+$('start').onclick=play;$('pause').onclick=pause;$('mode').onchange=ready;$('lab').onclick=research;$('help').onclick=help
+function zoom(f){if(!snap)return;let base=Math.min(w/440,h/250,Math.min(w,h)/(5*Math.sqrt(snap.hp)+10));mag=Math.max(Math.min(w/snap.w,h/snap.h)/base,Math.min(3,(wide?z/base:mag)*f));wide=false;$('zoom').textContent='전체'}
+$('minus').onclick=()=>zoom(.7);$('plus').onclick=()=>zoom(1.43);$('zoom').onclick=()=>{wide=!wide;mag=1;$('zoom').textContent=wide?'본체':'전체'}
+onwheel=e=>{if($('modal').hidden&&snap)zoom(e.deltaY>0?.84:1.19)}
+function draw(now){
+ requestAnimationFrame(draw);if(!snap||!$('modal').hidden)return
+ let startDraw=performance.now(),s=snap,dt=phase==='play'?Math.min(1,(now-arrival)/50):0
+ z=wide?Math.min(w/s.w,h/s.h)*.96:Math.min(w/440,h/250,Math.min(w,h)/(5*Math.sqrt(s.hp)+10))*mag
+ cx=wide?s.w/2:s.x+(phase==='ready'?(arena?100:76):0);cy=wide?s.h/2:s.y
+ let a=Math.round(w/2-cx*z),b=Math.round(h/2-cy*z),key=[a,b,z].join()
+ if(key!==lastMap){lastMap=key;land.fillStyle='#163c36';land.fillRect(0,0,w,h);land.imageSmoothingEnabled=false;land.save();land.translate(a,b);land.beginPath();land.rect(0,0,s.w*z,s.h*z);land.clip()
+ let d=Math.max(150,Math.round(512*z))
+ for(let x=Math.floor(-a/d)*d;x<w-a;x+=d)for(let y=Math.floor(-b/d)*d;y<h-b;y+=d)land.drawImage(grass,x,y,d,d)
+ land.restore()}
+ render.draw(s,z,cx,cy,w,h,now,dt)
+ fx.clearRect(0,0,w,h);let px=(s.x-cx)*z+w/2,py=(s.y-cy)*z+h/2,r=Math.max(10,(Math.sqrt(s.hp)*.9+4)*z)
+ fx.lineWidth=2;fx.strokeStyle='#fff495';fx.beginPath();fx.ellipse(px,py+r*.38,r,r*.43,0,0,Math.PI*2);fx.stroke()
+ fx.fillStyle='#fff788';fx.beginPath();fx.moveTo(px-6,py-r*1.5-10);fx.lineTo(px+6,py-r*1.5-10);fx.lineTo(px,py-r*1.5-3);fx.fill()
+ let shade=fx.createLinearGradient(0,0,0,h);shade.addColorStop(0,'#052422a8');shade.addColorStop(.23,'#05242200');shade.addColorStop(.73,'#05242200');shade.addColorStop(1,'#052422b8');fx.fillStyle=shade;fx.fillRect(0,0,w,h)
+ draws.push(performance.now()-startDraw);if(draws.length>100)draws.shift();frames++;if(now-lastF>700){fps=Math.round(frames*1000/(now-lastF));lastF=now;frames=0;$('perf').innerHTML=variant+'　'+fps+' FPS　'+(render.gl?'WebGL2':'Canvas')+'　'+w+'×'+h+'<br>틱 P95　'+s.p95.toFixed(1)+' ms<br>렌더 제출 P95　'+draws.slice().sort((a,b)=>a-b)[Math.floor(draws.length*.95)].toFixed(1)+' ms'}
+}
+const labels={A:'배열 직접 접근', B:'접근마다 검사', C:'제거할 때 무효화'}
+let variant='C', job, prev='', cache=''
+function makeWorker(key,bench=false){
+ const code=$('source'+key).textContent+(bench?$('trial').textContent+"\nonmessage=({data:n})=>{trial(Battle,5000,200);postMessage(trial(Battle,n))}":$('thread').textContent)
+ const url=URL.createObjectURL(new Blob([code],{type:'text/javascript'}))
+ const w=new Worker(url); URL.revokeObjectURL(url)
+ return w
+}
+function labCompare(){
+ if(phase!=='ready')return
+ dialog('<small>SLIME HORDE　 /　 A·B·C</small><h2>개체 접근 비용</h2><p>같은 전투를 다른 방식으로 실행해 볼 수 있어요.</p><div id=choice></div><section id=resultPanel></section><div class=grid><button id=runTest>자동 비교 시작</button><button id=closeCompare>전장으로</button></div>')
+ const options=()=>{
+ $('choice').innerHTML=Object.keys(labels).map(key=>'<button class="'+(variant===key?'on':'')+'" data-engine="'+key+'"><b>'+key+'</b>　'+labels[key]+(variant===key?'　✓':'')+'</button>').join('')
+ for(let el of $('choice').children)el.onclick=()=>{if(!job){variant=el.dataset.engine;options()}}
+ }
+ options()
+ $('resultPanel').innerHTML=cache||'<p>아군 5만과 적군 5만으로 320틱을 실행해요. 합체, 흡수, 분열, 이동을 동일하게 재생하고 연구 효과는 제외해요.</p>'
+ $('closeCompare').onclick=()=>{if(job)job.terminate();job=null;ready()}
+ $('runTest').onclick=()=>{
+ if(job)return
+ worker.terminate();snap=null
+ let index=0, records=[]
+ $('runTest').disabled=true;$('closeCompare').textContent='중단하고 돌아가기'
+ function next(){
+ let key='ABC'[index]
+ let equal=records.every(r=>r.end===records[0].end)
+ cache='<table><thead><tr><th>방식</th><th>생성</th><th>중앙값</th><th>P95</th><th>50ms 초과</th></tr></thead><tbody>'+records.map((r,i)=>'<tr><td>'+'ABC'[i]+'</td><td>'+r.init.toFixed(1)+'</td><td>'+r.p50.toFixed(2)+'</td><td>'+r.p95.toFixed(2)+'</td><td>'+r.slow+'틱</td></tr>').join('')+'</tbody></table><small>시간 단위 ms · 시뮬레이션과 화면 데이터 작성만 측정</small>'
+ $('resultPanel').innerHTML=cache+(key?'<p>'+key+' 측정 중… '+index+' / 3</p>':'')
+ if(!key){
+ cache+='<p>'+(equal?'세 방식의 종료 시 아군·적군 수, 처치 수, 틱 수, 표시 개체 수 일치':'종료 집계 불일치')+'</p>'
+ $('resultPanel').innerHTML=cache;$('closeCompare').textContent='전장으로';$('runTest').disabled=false;return
+ }
+ job=makeWorker(key,true)
+ job.onmessage=({data})=>{records.push(data);job.terminate();job=null;index++;next()}
+ job.onerror=()=>{$('resultPanel').textContent='측정 실패 · 전장으로 돌아가 다시 시도하세요.';job.terminate();job=null;$('runTest').disabled=false}
+ job.postMessage(50000)
+ }
+ next()
+ }
+}
+$('compare').onclick=labCompare
+
+ready();requestAnimationFrame(draw)
+</script></html>
