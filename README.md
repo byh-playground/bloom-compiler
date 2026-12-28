@@ -21,6 +21,7 @@ npm run check
 const { compile } = require('bloom-compiler');
 const { code, report } = compile(source, { enabled: true });
 console.table(report.methods);
+if (report.numeric) console.table(report.numeric);
 ```
 
 로컬 패키지로 연결한 후 독립 스크립트 문자열을 넘깁니다. 출력은 별도 런타임 설치 없이 실행됩니다. `enabled: false`나 분석 실패 시 원문을 반환합니다.
@@ -34,9 +35,16 @@ console.table(report.methods);
 
 현재 필드별 변환 대상은 비공개 배열 하나에 같은 클래스의 인스턴스를 저장하고 비공개 메서드로 조회하는 구조입니다. 클래스명, 필드명, 전체 파일 지문과 게임 밸런스 값에 의존하지 않습니다.
 
+## 필드별 숫자 타입
+
+필드별 배열 모드에서는 기본적으로 [숫자 분석](numeric.cjs)을 수행합니다. 예상 범위를 벗어난 쓰기는 해당 필드만 일반 배열로 바꿔 값을 보존합니다. `typed: false`로 숫자 변환만 끄거나 `enabled: false`로 전체 변환을 끌 수 있습니다.
+
 ## 검증 명령
 
 - `npm run build`는 예제와 비교 HTML을 빌드합니다. `node build.cjs --off`는 JS 원문을 출력합니다.
 - `npm run verify:large`는 10만 유닛의 전투를 320틱 대조합니다.
 - `npm run bench`는 P·E·A의 순서를 바꿔 여섯 번 측정합니다.
 - `npm run bench -- --mixed`는 스냅샷 메서드가 원본으로 남는 경우를 양쪽 순서로 측정합니다.
+- `npm run bench -- --typed`는 클래스, 일반 배열, TypedArray를 같은 입력으로 비교합니다.
+- `npm run paired`는 두 배열 구현의 실행 순서를 매 틱 교대합니다.
+- `npm run memory`는 생성 직후 메모리 증가량을 비교합니다.

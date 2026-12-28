@@ -4,9 +4,14 @@ const { A, trial } = require('./build.cjs'),
 const plain = fs.readFileSync('../examples/slime.js', 'utf8');
 const compiled = compile(plain);
 if (compiled.report.status !== 'compiled') throw Error('unexpected fallback');
+const typedComparison = process.argv.includes('--typed');
+const previous = compile(plain, { typed: false });
+if (typedComparison && (!compiled.report.numeric || previous.report.status !== 'compiled' || previous.report.numeric))
+    throw Error('Expected typed and ordinary columns');
 const engines = {
     P: plain,
     E: compiled.code,
+    J: previous.code,
     A: process.env.BLOOM_BASELINE ? fs.readFileSync(process.env.BLOOM_BASELINE, 'utf8') : A,
 };
 const mixed = process.argv.includes('--mixed');
@@ -18,13 +23,15 @@ if (mixed) {
     engines.M = m.code;
     engines.U = changed;
 }
-const orders = mixed ? ['UM', 'MU'] : ['PEA', 'EAP', 'APE', 'AEP', 'EPA', 'PAE'];
+const orders = mixed
+    ? ['UM', 'MU']
+    : ['PEA', 'EAP', 'APE', 'AEP', 'EPA', 'PAE'].map((order) => (typedComparison ? order.replace('A', 'J') : order));
 const run = new Function(trial + ';return trial')();
 const packTrial = new Function(
     trial.replace('new ArrayBuffer(b.cap*24)', 'new Float32Array(b.cap*6)') + ';return trial',
 )();
 const results = [];
-const filename = mixed ? 'mixed.json' : process.argv[2] || 'times.json';
+const filename = mixed ? 'mixed.json' : typedComparison ? 'typed.json' : process.argv[2] || 'times.json';
 for (const order of orders)
     for (const key of order) {
         const cls = new Function(engines[key] + ';return Battle')();
@@ -38,7 +45,11 @@ for (const order of orders)
         fs.writeFileSync(
             filename,
             JSON.stringify(
-                { node: process.version, baseline: process.env.BLOOM_BASELINE ? 'provided' : 'manual', results },
+                {
+                    node: process.version,
+                    baseline: typedComparison ? 'ordinary columns' : process.env.BLOOM_BASELINE ? 'provided' : 'manual',
+                    results,
+                },
                 null,
                 2,
             ),
