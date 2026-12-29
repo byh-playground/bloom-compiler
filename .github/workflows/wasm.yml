@@ -21,5 +21,6 @@ jobs:
             - run: node lab/portable.cjs
             - run: npm run verify:typed
             - run: npm run verify:methods
+            - run: npm run verify:combat
             - run: node lab/passes.cjs
             - run: node lab/startup.cjs

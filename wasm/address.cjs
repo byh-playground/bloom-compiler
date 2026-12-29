@@ -1,37 +1,6 @@
 'use strict';
 const { walk } = require('../ast.cjs');
 
-// Only a post-increment used as a fixed-capacity, independent array write
-// advances this cursor. All other references must be read-only comparisons.
-// By contract a write index fits the allocation and the final count fits i32.
-function cursor(d, entry, typeOf) {
-    if (d.init?.value !== 0 || !d.id.name) return false;
-    const parents = entry.entry.parents,
-        block = parents.get(parents.get(d));
-    if (block?.type !== 'BlockStatement') return false;
-    let writes = 0,
-        safe = true;
-    walk(block, (v, p) => {
-        if (v.type !== 'Identifier' || v.name !== d.id.name || v === d.id) return;
-        if (p.type === 'BinaryExpression' && ['<', '<=', '>', '>='].includes(p.operator)) return;
-        const member = parents.get(p),
-            store = parents.get(member);
-        if (
-            p.type === 'UpdateExpression' &&
-            p.operator === '++' &&
-            !p.prefix &&
-            member?.computed &&
-            member.property === p &&
-            store?.operator === '=' &&
-            store.left === member &&
-            typeOf(entry, member.object)?.startsWith('own_')
-        )
-            writes++;
-        else safe = false;
-    });
-    return safe && writes > 0;
-}
-
 // Keep a checked integer address alongside the JS Number. A missing read is
 // still NaN, even when shifted. No signed overflow for u16 + (+/- i32).
 function offset(n, locals, expr) {
@@ -76,25 +45,9 @@ function checkedLocal(d, val, locals, expr, name) {
         missing: base ? raw + '.is_none()' : undefined,
         raw,
         offset: raw + '.unwrap_or(-1) as usize',
-        present: (base ? raw : locals.get(n.left.name).base) + '.is_some()',
     });
     return 'let ' + raw + '=' + code + ';let ' + name + '=' + raw + '.map_or(f64::NAN,|x|x as f64);';
 }
-function changedInBlock(d, spec) {
-    const p = spec.entry.parents,
-        block = p.get(p.get(d));
-    if (block?.type !== 'BlockStatement') return true;
-    let changed = false;
-    walk(block, (v) => {
-        if (
-            (v.type === 'AssignmentExpression' && v.left.name === d.id.name) ||
-            (v.type === 'UpdateExpression' && v.argument.name === d.id.name)
-        )
-            changed = true;
-    });
-    return changed;
-}
-
 // Version a short linear traversal once at entry. If the range is too large,
 // retain every original check, including optional reads and early exits.
 function versionLoop(n, ir, refs, abi, body) {
@@ -170,4 +123,4 @@ function byteDispatch(node, locals, dense) {
         '(const {let mut a=[' + other + 'u8;256];' + init + 'a}[' + locals.get(key.name).x + ' as u8 as usize] as i32)'
     );
 }
-module.exports = { byteDispatch, checkedLocal, cursor, changedInBlock, versionLoop };
+module.exports = { byteDispatch, checkedLocal, versionLoop };

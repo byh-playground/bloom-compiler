@@ -35,6 +35,16 @@ module.exports = async function audit(dir) {
         return b.manifest.passes;
     }
     const add = (method) => src.replace(' occupied(i)', ' ' + method + '\n /** @bloom optimize */ occupied(i)');
+    await run(
+        'bindings',
+        add(`bindings(){
+        var x=1; x=1.5; const saved=x; var x=2;
+        let y=1; {let y=2; y=2.75; x=y}
+        return saved+x+y
+    }`),
+        {},
+        (o) => o.bindings(),
+    );
     await run('strict', add('check(i){return (i>0)===1?3:6}'), {}, (o) => [o.check(0), o.check(1)]);
     await run('bool', add('has(i){const found = !!this.#get(i);return found}'), {}, (o) => {
         o.add(1, 3);
@@ -172,6 +182,35 @@ module.exports = async function audit(dir) {
         'constructor(n){/** @bloom i32 */this.center=7;/** @bloom i32 */this.width=5;/** @bloom array i32 */this.head=Array.from({length:15},(_,i)=>i);/** @bloom array i32 */this.next=new Array(15).fill(-1);',
     );
     const opts = {};
+    await run(
+        'parameter-var',
+        scan.replace(
+            'scan(){',
+            `
+        check(i){return this.helper(i)}
+        helper(i){const x=this.#get(i).size;if(x<0){var i=1;}i=1.5;return i;}
+        /** @bloom optimize */ scan(){`,
+        ),
+        opts,
+        (o) => {
+            o.add(0, 3);
+            return o.check(0);
+        },
+    );
+    const chain = Array.from(
+        { length: 8 },
+        (_, i) => `link${i}(){return ${i === 7 ? '-1' : 'this.link' + (i + 1) + '()'}}`,
+    ).join('\n');
+    await run(
+        'chain',
+        scan.replace('scan(){', `check(){return this.link0()} ${chain} /** @bloom optimize */ scan(){`),
+        opts,
+        (o) => o.check(),
+    );
+    assert.match(
+        require('node:fs').readFileSync(path.join(dir, 'chain', 'game.rs'), 'utf8'),
+        /fn owner_link0\([^)]*\) -> i32/,
+    );
     const offsetFixture = scan.replace('constructor(n){', 'constructor(n){this.ids=new Uint16Array(1);').replace(
         'scan(){',
         `

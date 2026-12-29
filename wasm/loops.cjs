@@ -23,7 +23,8 @@ function guarded(test, key) {
     }
     return false;
 }
-function boundedCounter(d, p, parents) {
+function boundedCounter(d, p, facts) {
+    const { parents } = facts.entry;
     if (d.init?.value !== 0 || p.kind !== 'let') return false;
     const body = parents.get(p);
     if (body?.type !== 'BlockStatement') return false;
@@ -38,17 +39,11 @@ function boundedCounter(d, p, parents) {
             Number.isInteger(v.right.value) &&
             v.right.value < 2147483646,
     );
-    return (
-        cond &&
-        everyNode(
-            body,
-            (v) => v.type !== 'Identifier' || v.name !== d.id.name || v === d.id || v === cond.left.argument,
-        )
-    );
+    return cond && facts.uses.get(d).every((v) => v === cond.left.argument);
 }
 // Only signed index bindings may drive narrowed arithmetic. The declared
 // index contract includes endpoints, intermediate values and the final step.
-function analyzeLoops(entries, ir, abi, schema, denseRead) {
+function analyzeLoops(entries, ir, abi, schema, denseRead, facts) {
     const ranges = new Map(),
         links = new Set(),
         linkReads = new Set(),
@@ -57,35 +52,28 @@ function analyzeLoops(entries, ir, abi, schema, denseRead) {
     for (const tableEntry of entries) {
         const { entry } = tableEntry;
         const body = entry.node.value.body;
-        const names = new Set(),
-            unsafe = new Set(entry.node.value.params.map((p) => (p.left ?? p).name)),
-            signed = new Set();
-        walk(body, (v) => {
-            if (writes(v)) unsafe.add(writes(v));
-            if (v.type !== 'VariableDeclarator') return;
-            const k = v.id.name,
-                a = v.init;
-            if (names.has(k)) unsafe.add(k);
-            names.add(k);
-            if (
+        const f = facts.get(entry);
+        function signed(ref) {
+            const d = f.bindings.get(ref),
+                a = d?.init;
+            return (
                 a?.type === 'MemberExpression' &&
+                f.stable(d) &&
                 !a.optional &&
                 (a.object.type === 'ThisExpression' && !entry.entity
                     ? abi.state[a.property.name]
                     : schema[ir.operations.get(a)?.field]) === 'i32'
-            )
-                signed.add(k);
-        });
-        const sources = new Set([...signed].filter((k) => !unsafe.has(k)));
+            );
+        }
         const literal = (v) => Number.isInteger(v?.value) && v.value >= 0 && v.value <= 2147483647;
         function offset(v) {
             if (literal(v)) return { scale: v.value };
-            if (sources.has(v?.name)) return { scale: 1, base: v.name };
-            if (v?.operator === '*' && literal(v.left) && sources.has(v.right.name))
+            if (signed(v)) return { scale: 1, base: v.name };
+            if (v?.operator === '*' && literal(v.left) && signed(v.right))
                 return { scale: v.left.value, base: v.right.name };
         }
         walk(body, (n, p) => {
-            if (n.type === 'VariableDeclarator' && boundedCounter(n, p, entry.parents)) limits.add(n);
+            if (n.type === 'VariableDeclarator' && boundedCounter(n, p, facts.get(entry))) limits.add(n);
             if (
                 n.type !== 'ForStatement' ||
                 n.init?.kind !== 'let' ||
@@ -138,7 +126,7 @@ function analyzeLoops(entries, ir, abi, schema, denseRead) {
                 !(
                     u.operator === '+=' &&
                     u.left.name === key &&
-                    (literal(u.right) || sources.has(u.right.name)) &&
+                    (literal(u.right) || signed(u.right)) &&
                     u.right.value !== 0
                 )
             )
@@ -147,7 +135,7 @@ function analyzeLoops(entries, ir, abi, schema, denseRead) {
             while (parent && parent.type !== 'ForStatement') parent = entry.parents.get(parent);
             const outer = parent?.init?.declarations?.[0];
             const nested = ranges.has(outer) && outer.id.name === a.left.name;
-            if (!sources.has(a.left.name) && !nested) return;
+            if (!signed(a.left) && !nested) return;
             if (
                 nested &&
                 !everyNode(parent.body, (v) => !(v.type === 'VariableDeclarator' && v.id.name === outer.id.name))

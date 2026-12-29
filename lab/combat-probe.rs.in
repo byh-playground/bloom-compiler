@@ -1,0 +1,48 @@
+// Lab only. Trace the exact search stream once. A replay keeps the answer
+// for each individual call, including different queries by the same unit.
+impl World {
+    #[no_mangle]
+    extern "C" fn begin_queries(&mut self, mode: i32) -> usize {
+        self.query_mode = mode;
+        self.query_count = 0;
+        self.queries.as_ptr() as usize
+    }
+    #[no_mangle]
+    extern "C" fn query_count(&self) -> usize {
+        self.query_count
+    }
+
+    #[inline(always)]
+    fn owner_near(&mut self, i: i32, g: i32, d: f64, matching: bool) -> i32 {
+        let pos = self.query_count;
+        self.query_count += 1;
+        if self.query_mode == 0 {
+            let answer = self.search(i, g, d, matching);
+            self.queries[pos] = [
+                i,
+                g,
+                d.to_bits() as i32,
+                (d.to_bits() >> 32) as i32,
+                matching as i32,
+                answer,
+            ];
+            return answer;
+        }
+        let [unit, grid, lo, hi, flags, answer] = self.queries[pos];
+        assert_eq!(
+            (unit, grid, lo, hi, flags & 1),
+            (
+                i,
+                g,
+                d.to_bits() as i32,
+                (d.to_bits() >> 32) as i32,
+                matching as i32
+            )
+        );
+        if flags & 2 == 0 || self.query_mode == 2 {
+            answer
+        } else {
+            self.search(i, g, d, matching)
+        }
+    }
+}

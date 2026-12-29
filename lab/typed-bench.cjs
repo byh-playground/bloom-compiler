@@ -55,15 +55,14 @@ function compare(ref, s, t) {
         }
 }
 async function run() {
-    const src = example
-        .replace(/array i32(?= \*\/\s*this.tech =)/, 'array u8')
-        .replace(/array i32(?= \*\/\s*this.queue =)/, 'array u16');
-    assert.equal(src.replace(/array (u8|u16)/g, 'array i32'), example);
+    const src = require('./slime.cjs').mixedSource();
     const { module: compiled, manifest: m, adapter } = build(src, dir);
     assert.deepEqual(m.abi.dense, keys.slice(0, 6));
     assert.deepEqual(m.abi.banks.own_u16, ['queue']);
     assert(m.passes.windows && m.passes.links && m.passes.indexFlow);
     const { createBattle } = await import(pathToFileURL(adapter));
+    if (process.argv.includes('--combat'))
+        return require('./combat.cjs')({ dir, adapter, n, ticks, compare, state, short, compiled });
     const manual = specialist();
     if (process.argv.includes('--methods'))
         return require('./method-bench.cjs')({ dir, adapter, n, ticks, rounds, compare, short });
