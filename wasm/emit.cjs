@@ -4,11 +4,10 @@ const fs = require('node:fs'),
 const { ProgramIR } = require('../ir.cjs');
 const { formats: storageTypes } = require('../formats.cjs');
 const { StaticIR, batches } = require('./static.cjs');
-const { walk } = require('../ast.cjs');
-const { specialize, indexPlan } = require('./specialize.cjs');
+const { planIntegers } = require('./integer-plan.cjs');
 const { windowPlan, renderWindow } = require('./window.cjs');
 const { compatible, JoinStorage, plan, array, span, owned, typed, helpers, diagnostic } = require('./arrays.cjs');
-const { byteDispatch, checkedLocal, cursor, changedInBlock, versionLoop } = require('./address.cjs');
+const { byteDispatch, checkedLocal, versionLoop } = require('./address.cjs');
 const { analyze } = require('./abi.cjs');
 const obj = (x, t = 'i32') => ({ x, t });
 
@@ -52,7 +51,6 @@ class WasmBackend {
         // Only scalar exports can observe the distinction between undefined and NaN.
         abi.missing = !!arrays.length && abi.exports.some((e) => e.result === 'f64' && !e.output);
 
-        const denseRead = (entry, n) => typeOf(entry, n.object) === 'grid';
         const fields = [...ir.fields.values()];
         const schema = Object.fromEntries(
             fields.map((f) => [
@@ -65,51 +63,29 @@ class WasmBackend {
         );
         if ((!fields.length && !ir.constants) || Object.values(schema).includes(undefined))
             throw Error('Unsupported WASM storage');
-        const { bytes, tombstones, counters, lifetime, precision } = specialize(ir, schema, options);
-        const { fixed, gridType, reverse, zeroExit, links, linkReads, ranges, indexOps, limits } = indexPlan(
-            ir,
-            table,
-            abi,
-            schema,
-            { ...options, denseRead },
-            precision,
+        const integers = planIntegers(ir, table, abi, schema, options, typeOf);
+        const {
+            bytes,
+            tombstones,
+            counters,
             lifetime,
-        );
+            precision,
+            fixed,
+            gridType,
+            reverse,
+            zeroExit,
+            links,
+            linkReads,
+            ranges,
+            indexOps,
+            indices,
+            narrow,
+            infer,
+            addresses,
+        } = integers;
         let windows = 0;
         const prefetched = new Map(),
             enableWindows = lifetime && options.windows !== false;
-        const narrow = new Set();
-        let possible, integralReturn;
-        const infer = precision && gridType === 'i32' && options.indexFlow !== false;
-        // Follow the declared index contract only into pure address expressions
-        // stored directly in an integer field and used for computed indexing.
-        const addresses = new Set();
-        if (infer)
-            for (const { entry } of table.values())
-                walk(entry.node.value.body, (block) => {
-                    if (block.type !== 'BlockStatement') return;
-                    block.body.forEach((decl, i) => {
-                        if (!['let', 'const'].includes(decl.kind)) return;
-                        const store = block.body[i + 1]?.expression;
-                        if (
-                            store?.operator !== '=' ||
-                            store.right.type !== 'Identifier' ||
-                            schema[ir.operations.get(store.left)?.field] !== 'i32'
-                        )
-                            return;
-                        const d = decl.declarations.find((v) => v.id.name === store.right.name);
-                        if (!d?.init || d.init.type !== 'BinaryExpression') return;
-                        let indexed = false,
-                            safe = true;
-                        walk(block, (v, p) => {
-                            if (v.type !== 'Identifier' || v.name !== d.id.name || v === d.id || v === store.right)
-                                return;
-                            if (p.type === 'MemberExpression' && p.computed && p.property === v) indexed = true;
-                            else safe = false;
-                        });
-                        if (indexed && safe) addresses.add(d);
-                    });
-                });
         function address(n) {
             if (n.type !== 'BinaryExpression' || !['+', '-', '*'].includes(n.operator)) {
                 const leaf = expr(n);
@@ -147,42 +123,7 @@ class WasmBackend {
             return '((' + v.x + ')' + (v.t === 'bool' ? ' as u8' : '') + ' as ' + t + ')';
         };
         const wide = (l, r) => (l.t === r.t ? l.t : 'f64');
-        let locals, spec, label, loopId, mutated;
-        // Slot indices must fit in i32. Keep monotone induction variables
-        // in that representation only when the body cannot reassign them.
-        const indices = new Set();
-        for (const { entry } of table.values())
-            walk(entry.node.value.body, (n) => {
-                if (
-                    n.type !== 'ForStatement' ||
-                    n.init?.kind !== 'let' ||
-                    n.init.declarations.length !== 1 ||
-                    n.update?.operator !== '++'
-                )
-                    return;
-                const d = n.init.declarations[0],
-                    key = d.id.name;
-                if (
-                    !key ||
-                    d.init?.value !== 0 ||
-                    n.test?.operator !== '<' ||
-                    n.test.left.name !== key ||
-                    n.update.argument.name !== key
-                )
-                    return;
-                let safe = true;
-                for (const part of [n.body, n.test])
-                    walk(part, (v) => {
-                        if (
-                            (v.type === 'AssignmentExpression' && v.left.name === key) ||
-                            (v.type === 'UpdateExpression' && v.argument.name === key)
-                        )
-                            safe = false;
-                    });
-                if (safe) indices.add(d);
-            });
-        if (infer)
-            for (const { entry } of table.values()) require('./indices.cjs').guardedHeads(entry, indices, linkReads);
+        let locals, spec, label, loopId, facts;
         function member(n, write = false, boundSlot) {
             const key = n.property.name,
                 root = text(n.object);
@@ -219,7 +160,6 @@ class WasmBackend {
                         x: '(' + item + '.map_or(f64::NAN,|v| *v as f64))',
                         t: 'f64',
                         checked: item,
-                        present: n.object.type === 'Identifier' ? index.present : undefined,
                     };
                 }
                 return obj('(*' + item + '.unwrap_or(&f64::NAN))', 'f64');
@@ -415,10 +355,7 @@ class WasmBackend {
                         (n.right.type === 'Literal' ||
                             (n.right.operator === '-' && n.right.argument?.type === 'Literal'))
                     ) {
-                        // When several offsets share one optional source, expose
-                        // its validity to LLVM once. Missing != literal stays true.
-                        const valid = op === '==' && a.present ? a.present + '&&' : '';
-                        return obj('(' + valid + a.checked + op + 'Some(&' + b.x + '))', 'bool');
+                        return obj('(' + a.checked + op + 'Some(&' + b.x + '))', 'bool');
                     }
                     if (array(a.t) && array(b.t) && a.t !== b.t && ['==', '!='].includes(op))
                         return obj('({let _=' + a.x + ';let _=' + b.x + ';' + (op === '!=') + '})', 'bool');
@@ -500,7 +437,6 @@ class WasmBackend {
                 case 'UpdateExpression': {
                     if (n.prefix || n.argument.computed) fail(n);
                     const { dst, prefix } = target(n.argument);
-                    possible.delete(dst);
                     return obj(
                         '({' +
                             prefix +
@@ -660,7 +596,6 @@ class WasmBackend {
                             t = indexOps.has(n) ? 'i32' : 'f64';
                         r = obj('(' + cast(a, t) + n.operator[0] + cast(r, t) + ')', t);
                     }
-                    if (r.t !== 'i32' || n.operator !== '=') possible.delete(dst);
                     if (dst.missing) {
                         const pair = pairFor(n.operator === '=' ? n.right : null, r);
                         return {
@@ -749,33 +684,19 @@ class WasmBackend {
                             const key = d.id.name;
                             if (!key || !/^[_a-zA-Z][_a-zA-Z0-9]*$/.test(key)) fail(d);
                             const val = d.init
-                                ? (addresses.has(d) && !mutated.has(key) && address(d.init)) || expr(d.init)
+                                ? (addresses.has(d) && facts.stable(d) && address(d.init)) || expr(d.init)
                                 : obj('0.0_f64', 'f64');
                             if (val.t === 'slot' && ir.operations.get(d)?.op !== 'bind') fail(d);
                             if (val.t === 'buffer') {
                                 locals.set(key, val);
                                 return '';
                             }
-                            if (precision && (!mutated.has(key) || !changedInBlock(d, spec))) {
+                            if (precision && facts.stable(d)) {
                                 const checked = checkedLocal(d, val, locals, expr, ident(key));
                                 if (checked) return checked;
                             }
-                            const stable = precision && val.t === 'i32' && !mutated.has(key);
-                            const t =
-                                narrow.has(d) ||
-                                limits.has(d) ||
-                                (precision && mutated.has(key) && cursor(d, spec, typeOf)) ||
-                                stable ||
-                                reverse.has(d) ||
-                                (zeroExit.has(d.init?.expression) && val.t === 'i32') ||
-                                indices.has(d) ||
-                                ranges.has(d) ||
-                                links.has(d) ||
-                                counters.has(d)
-                                    ? 'i32'
-                                    : val.t === 'i32'
-                                      ? 'f64'
-                                      : val.t;
+                            const stable = precision && val.t === 'i32' && facts.stable(d);
+                            const t = integers.localType(d, val.t, stable);
                             locals.set(key, obj(ident(key), t));
                             if (stable && val.byte) locals.get(key).byte = true;
                             if (abi.missing && t === 'f64') {
@@ -784,7 +705,6 @@ class WasmBackend {
                                 locals.get(key).missing = flag;
                                 return 'let (mut ' + ident(key) + ',mut ' + flag + ')=' + pair + ';';
                             }
-                            if (infer && t === 'f64' && val.t === 'i32') possible.set(locals.get(key), d);
                             return (
                                 'let mut ' +
                                 ident(key) +
@@ -873,11 +793,9 @@ class WasmBackend {
                     const value = n.argument && expr(n.argument);
                     if ((value?.t === 'bool') !== (spec.result === 'bool')) fail(n);
                     if (abi.missing && spec.result === 'f64') {
-                        if (value.t !== 'i32') integralReturn = false;
                         const pair = pairFor(n.argument, value);
                         return '{let (answer,missing)=' + pair + ';self.missing=missing;return answer;}';
                     }
-                    if (value?.t !== 'i32') integralReturn = false;
                     return 'return ' + (value ? cast(value, spec.result) : '') + ';';
                 }
                 default:
@@ -885,14 +803,8 @@ class WasmBackend {
             }
         }
         function emit(entry) {
-            possible = new Map();
-            integralReturn = true;
             spec = entry;
-            mutated = new Set();
-            walk(entry.entry.node.value.body, (v) => {
-                if (v.type === 'AssignmentExpression') mutated.add(v.left.name);
-                if (v.type === 'UpdateExpression') mutated.add(v.argument.name);
-            });
+            facts = integers.facts.get(entry.entry);
             locals = new Map();
             loopId = 0;
             label = undefined;
@@ -924,29 +836,6 @@ class WasmBackend {
                 stmt(entry.entry.node.value.body)
             );
         }
-        // A local becomes integral only after all writes have proved integral.
-        // Repeat to propagate through non-exported return values. Early exit
-        // simply leaves the remaining values at their original precision.
-        if (infer)
-            for (let round = 0; round < 5; round++) {
-                const before = narrow.size;
-                let changed = false;
-                for (const target of table.values()) {
-                    emit(target);
-                    if (!target.shared) for (const d of possible.values()) narrow.add(d);
-                    if (
-                        integralReturn &&
-                        target.result === 'f64' &&
-                        !abi.exports.some((s) => s.key === target.key) &&
-                        target.entry.node.value.body.body.at(-1)?.type === 'ReturnStatement'
-                    ) {
-                        target.result = 'i32';
-                        changed = true;
-                    }
-                }
-                windows = 0;
-                if (!changed && before === narrow.size) break;
-            }
         const layout = Object.entries(schema)
             .map(([k, t]) => 'col_' + k + ':' + t)
             .join(',');

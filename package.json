@@ -1,6 +1,6 @@
 {
     "name": "bloom-compiler",
-    "version": "0.14.0",
+    "version": "0.15.0",
     "private": true,
     "main": "compiler.cjs",
     "scripts": {
@@ -13,6 +13,9 @@
         "bench:startup": "node --expose-gc lab/startup.cjs --large",
         "bench:opt-in": "node --expose-gc lab/opt-in-compare.cjs",
         "bench:typed": "node --expose-gc lab/typed-bench.cjs",
+        "bench:worlds": "node --expose-gc lab/compare-worlds.cjs",
+        "bench:combat": "node --expose-gc lab/typed-bench.cjs --combat",
+        "verify:combat": "node lab/typed-bench.cjs --combat --check && node lab/compare-worlds.cjs --check",
         "bench:methods": "node --expose-gc lab/typed-bench.cjs --methods",
         "verify:methods": "node lab/typed-bench.cjs --methods --check",
         "verify:typed": "node lab/typed-bench.cjs --check",

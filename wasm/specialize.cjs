@@ -58,7 +58,7 @@ function byteInvariant(field, ir) {
         }
     return true;
 }
-function specialize(ir, schema, options) {
+function specialize(ir, schema, options, facts) {
     const precision = options.precision !== false && !ir.constants;
     const lifetime = options.lifetime !== false && !ir.constants;
     const bytes = [],
@@ -88,34 +88,20 @@ function specialize(ir, schema, options) {
             for (const s of m.node.value.body.body) {
                 if (s.type !== 'VariableDeclaration') continue;
                 for (const d of s.declarations) {
-                    if (d.init?.value !== 0 || !d.id.name) continue;
-                    let safe = true,
-                        stores = 0;
-                    walk(m.node.value.body, (n, p) => {
-                        if (n.type !== 'Identifier' || n.name !== d.id.name || n === d.id) return;
-                        if (p.type === 'UpdateExpression' && p.operator === '++' && !p.prefix) {
-                            const ref = m.parents.get(p),
-                                assignment = m.parents.get(ref);
-                            if (
-                                ref?.computed &&
-                                ref.property === p &&
-                                ref.object.name === output &&
-                                assignment?.left === ref &&
-                                assignment.operator === '='
-                            ) {
-                                stores++;
-                                return;
-                            }
-                        }
-                        if (p.type !== 'BinaryExpression' && p.type !== 'ReturnStatement') safe = false;
-                    });
-                    if (safe && stores) counters.add(d);
+                    if (
+                        facts.get(m).cursor(
+                            d,
+                            (obj) => obj.name === output,
+                            (use) => use.type === 'BinaryExpression' || use.type === 'ReturnStatement',
+                        )
+                    )
+                        counters.add(d);
                 }
             }
         }
     return { bytes, tombstones: [...tombstones], counters, lifetime, precision };
 }
-function indexPlan(ir, table, abi, schema, options, precision, lifetime) {
+function indexPlan(ir, table, abi, schema, options, precision, lifetime, facts) {
     // A declared index table has integral elements. Keep configuration
     // vectors at f64 unless the complete array ABI is integral.
     const integral = precision && abi.dense.length > 0;
@@ -154,46 +140,25 @@ function indexPlan(ir, table, abi, schema, options, precision, lifetime) {
                     )
                         zeroExit.add(n.init.expression);
                 }
+                if (n.type !== 'ForStatement') return;
+                const d = facts.get(entry).induction(n, '--');
                 if (
-                    n.type !== 'ForStatement' ||
-                    n.init?.kind !== 'let' ||
-                    n.init.declarations.length !== 1 ||
-                    n.update?.operator !== '--' ||
-                    n.test?.operator !== '>='
-                )
-                    return;
-                const d = n.init.declarations[0],
-                    k = d.id.name;
-                if (
-                    !k ||
-                    d.init?.type !== 'BinaryExpression' ||
-                    d.init.operator !== '-' ||
-                    d.init.right.value !== 1 ||
-                    n.test.left.name !== k ||
-                    n.test.right.value !== 0 ||
-                    n.update.argument.name !== k
-                )
-                    return;
-                let used = false,
-                    stable = true;
-                walk(n.body, (v) => {
-                    if (ir.operations.get(v)?.op === 'lookup' && v.arguments[0]?.name === k) used = true;
-                    if (
-                        (v.type === 'AssignmentExpression' && v.left.name === k) ||
-                        (v.type === 'UpdateExpression' && v.argument.name === k)
-                    )
-                        stable = false;
-                });
-                if (
-                    used &&
-                    stable &&
+                    d?.init?.type === 'BinaryExpression' &&
+                    d.init.operator === '-' &&
+                    d.init.right.value === 1 &&
+                    n.test.operator === '>=' &&
+                    n.test.right.value === 0 &&
                     d.init.left.type === 'MemberExpression' &&
                     d.init.left.object.type === 'ThisExpression' &&
-                    (options.indexState ?? []).includes(d.init.left.property.name)
+                    (options.indexState ?? []).includes(d.init.left.property.name) &&
+                    facts
+                        .get(entry)
+                        .uses.get(d)
+                        .some((v) => ir.operations.get(entry.parents.get(v))?.op === 'lookup')
                 )
                     reverse.add(d);
             });
-    const loops = analyzeLoops(integral ? table.values() : [], ir, abi, schema, options.denseRead);
+    const loops = analyzeLoops(integral ? table.values() : [], ir, abi, schema, options.denseRead, facts);
     if (integral)
         for (const spec of table.values()) {
             const { entry } = spec;
@@ -205,15 +170,7 @@ function indexPlan(ir, table, abi, schema, options, precision, lifetime) {
                 if (ir.operations.get(a)?.op === 'lookup' && !d.init.optional) {
                     const i = spec.params.indexOf(a.arguments[0].name);
                     if (i >= 0 && !entry.node.value.params[i].right && spec.signature[i] === 'f64') {
-                        let changed = false;
-                        walk(entry.node.value.body, (v) => {
-                            if (
-                                (v.type === 'AssignmentExpression' && v.left.name === spec.params[i]) ||
-                                (v.type === 'UpdateExpression' && v.argument.name === spec.params[i])
-                            )
-                                changed = true;
-                        });
-                        if (!changed) spec.signature[i] = 'i32';
+                        if (!facts.get(entry).parametersWritten.has(spec.params[i])) spec.signature[i] = 'i32';
                     }
                 }
             }

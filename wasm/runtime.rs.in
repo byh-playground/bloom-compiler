@@ -32,9 +32,9 @@ fn wrap_int32(x: f64) -> i32 { ((x % 4294967296.0) as i64) as i32 }
 #[inline(always)]
 fn to_int32_single(x: f32) -> i32 {
     if x.abs() < 2147483648.0 {
-        // SAFETY: the strict comparison excludes NaN and infinities and
-        // proves truncation fits i32. Avoid a second saturating conversion.
-        unsafe { x.to_int_unchecked::<i32>() }
+        // The strict comparison excludes NaN and infinities and
+        // proves truncation fits i32.
+        x as i32
     } else { wrap_int32(x as f64) }
 }
 // Preserve JS NaN propagation and signed zero on ties.
